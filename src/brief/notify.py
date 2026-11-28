@@ -85,6 +85,7 @@ def run_message(channel: str, report: dict, *, duration_s: float | None, s3_uri:
         f"*Duration*  {seconds(duration_s)}",
         f"*S3*  {('`' + escape(s3_uri) + '`') if s3_uri else 'not uploaded'}",
     ]
+    lines += trace_line(report.get("trace"))
     if delivery.get("marker_error"):
         lines.append(f":warning: sent marker not written: {escape(delivery['marker_error'])}")
     upload_errors = (report.get("run_store") or {}).get("errors") or []
@@ -93,14 +94,24 @@ def run_message(channel: str, report: dict, *, duration_s: float | None, s3_uri:
     return message(channel, _kicker(subject_prefix), icon, headline, color, lines)
 
 
+def trace_line(trace: dict | None) -> list[str]:
+    """A link to the Langfuse trace of the run, or its id when the link is not known."""
+    if not isinstance(trace, dict) or not trace.get("id"):
+        return []
+    url = str(trace.get("url") or "")
+    if url.startswith("https://") and not any(c in url for c in "|<> "):
+        return [f"*Trace*  <{url}|Langfuse trace>"]
+    return [f"*Trace*  `{escape(trace['id'])}`"]
+
+
 def failure_message(channel: str, *, day: str, stage: str, error: str, duration_s: float | None,
-                    s3_uri: str | None, subject_prefix: str = "") -> dict:
+                    s3_uri: str | None, subject_prefix: str = "", trace: dict | None = None) -> dict:
     lines = [
         f"*Stage*  {escape(stage)}",
         f"*Error*  {escape(error)[:1500]}",
         f"*Duration*  {seconds(duration_s)}",
         f"*S3*  {('`' + escape(s3_uri) + '`') if s3_uri else 'not uploaded'}",
-    ]
+    ] + trace_line(trace)
     return message(channel, _kicker(subject_prefix), ":deploy-failed:", f"AI brief {day} failed at {stage}", RED, lines)
 
 

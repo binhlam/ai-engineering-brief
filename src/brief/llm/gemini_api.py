@@ -32,16 +32,20 @@ class GeminiLLM:
     def complete_json(self, req: LLMRequest) -> LLMResult:
         config = {"system_instruction": req.system, "response_mime_type": "application/json",
                   "response_json_schema": req.schema, "max_output_tokens": MAX_TOKENS}
-        last_error = None
+        last_error, failed = None, []
         for model in self.models:
             try:
                 response = self.client.models.generate_content(model=model, contents=req.user, config=config)
             except Exception as e:  # noqa: BLE001 - SDK raises errors.APIError with a .code
                 if getattr(e, "code", None) in RETRY_NEXT_MODEL:
                     last_error = e
+                    failed.append({"model": model, "code": e.code})
                     continue
                 raise
-            return self._result(req, model, response)
+            result = self._result(req, model, response)
+            if failed:
+                result.usage["failed_models"] = failed   # rate-limited or unavailable before this one answered
+            return result
         raise LLMOutputInvalid(f"{req.task}: every Gemini model failed ({self.models}): {last_error}")
 
     @staticmethod
@@ -57,7 +61,12 @@ class GeminiLLM:
         except json.JSONDecodeError as e:
             raise LLMOutputInvalid(f"{req.task}: answer is not JSON: {e}") from None
         u = getattr(response, "usage_metadata", None)
+        thinking = getattr(u, "thoughts_token_count", 0) or 0
+        # output_tokens is everything billed as output; thinking and cached tokens are also given on
+        # their own so that observe.usage_details can report non-overlapping buckets.
         usage = {"adapter": "gemini", "prompt_version": req.version, "model": model,
                  "input_tokens": getattr(u, "prompt_token_count", 0) or 0,
-                 "output_tokens": (getattr(u, "candidates_token_count", 0) or 0) + (getattr(u, "thoughts_token_count", 0) or 0)}
+                 "output_tokens": (getattr(u, "candidates_token_count", 0) or 0) + thinking,
+                 "thinking_tokens": thinking,
+                 "cached_input_tokens": getattr(u, "cached_content_token_count", 0) or 0}
         return LLMResult(validate(data, req.schema), usage)

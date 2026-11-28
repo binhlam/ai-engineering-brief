@@ -9,16 +9,17 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 
-# Runtime image: the package plus the Claude and Gemini API clients and boto3 (SES, S3).
+# Runtime image: the package plus the Claude and Gemini API clients, boto3 (SES, S3) and the
+# Langfuse SDK (run tracing; off unless its keys are set).
 FROM base AS runtime
-RUN pip install --no-cache-dir ".[api,gemini,aws]"
+RUN pip install --no-cache-dir ".[api,gemini,aws,observability]"
 USER brief
 ENTRYPOINT ["brief"]
 CMD ["--help"]
 
 # Test image: same OS and Python, plus the tests.
 FROM base AS test
-RUN pip install --no-cache-dir -e ".[dev,aws]" pytest-cov
+RUN pip install --no-cache-dir -e ".[dev,aws,observability]" pytest-cov
 COPY tests ./tests
 USER brief
 ENV COVERAGE_FILE=/tmp/.coverage

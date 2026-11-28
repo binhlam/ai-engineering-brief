@@ -11,7 +11,7 @@ runs/<date>/
   verification.json what was accepted, dropped by code, rejected by the model
   thumbs/ out/ preview/   thumbnails, email render, browser preview
   validation.json   the gate before delivery
-  report.json       run summary
+  report.json       run summary (with the Langfuse trace id and link when observability is on)
 
 With a run store (S3, see store.py) the "sent today" marker is also kept there. A run with a
 subject prefix (BRIEF_SUBJECT_PREFIX) is a test run: it neither honours nor writes any marker.
@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
 
-from . import feeds, net, pages, render_email, selection, thumbnail, validate_email
+from . import feeds, net, observe, pages, render_email, selection, thumbnail, validate_email
 from .assemble import assemble
 from .llm import LLM, LLMHandoffRequired, LLMRequest
 from .mail import Email, Mailer
@@ -75,6 +75,7 @@ class Config:
     shortlist_size: int = 80
     subject_prefix: str = ""      # prepended to the email subject; non-empty marks a test run
     store: object | None = None   # store.S3RunStore when BRIEF_S3_BUCKET is set
+    observer: observe.Observer = field(default_factory=observe.Observer)   # Langfuse; off by default
 
     @property
     def test_run(self) -> bool:
@@ -130,14 +131,22 @@ def _brief_line(c: dict) -> dict:
             "hn_points": c["points"] or None, "feed_text": c["summary"][:300]}
 
 
-def triage(cfg: Config, cands: dict) -> tuple[dict, dict]:
+def _ask(cfg: Config, req: LLMRequest, trace: observe.RunTrace):
+    """One model step, observed: a generation for an API call, a marked span for a hand-off."""
+    with trace.model_call(req, handoff=getattr(cfg.llm, "adapter", "") == "handoff") as call:
+        res = cfg.llm.complete_json(req)
+        call.record(res)
+    return res
+
+
+def triage(cfg: Config, cands: dict, trace: observe.RunTrace | None = None) -> tuple[dict, dict]:
     user = json.dumps({"date": cfg.run_date.isoformat(), "is_monday": cfg.is_monday,
                        "story_candidates": [_brief_line(c) for c in cands["stories"]],
                        "hiring_candidates": [_brief_line(c) for c in cands["hiring"]]},
                       ensure_ascii=False, indent=1)
     system, schema, version = prompts.load("triage")
     req = LLMRequest("triage", system, user, schema, version)
-    res = cfg.llm.complete_json(req)
+    res = _ask(cfg, req, trace or observe.RunTrace())
     return res.data, res.usage
 
 
@@ -200,7 +209,7 @@ def _compose_line(i: dict) -> dict:
             "article_text": i["text"], "official_source": i.get("official_source")}
 
 
-def compose(cfg: Config, deep: dict) -> tuple[dict, dict]:
+def compose(cfg: Config, deep: dict, trace: observe.RunTrace | None = None) -> tuple[dict, dict]:
     usable = [i for i in deep["items"].values() if i["checks"]["page_ok"]]
     user = json.dumps({"date": cfg.run_date.isoformat(), "is_monday": cfg.is_monday,
                        "items": [_compose_line(i) for i in usable],
@@ -208,7 +217,7 @@ def compose(cfg: Config, deep: dict) -> tuple[dict, dict]:
                       ensure_ascii=False, indent=1)
     system, schema, version = prompts.load("compose")
     req = LLMRequest("compose", system, user, schema, version)
-    res = cfg.llm.complete_json(req)
+    res = _ask(cfg, req, trace or observe.RunTrace())
     return res.data, res.usage
 
 
@@ -321,6 +330,13 @@ def _stage(cfg: Config, name: str, fn: Callable[[], dict], timings: dict) -> dic
     return data
 
 
+def _reasons(dropped: list[dict]) -> dict:
+    counts: dict[str, int] = {}
+    for d in dropped:
+        counts[d.get("reason", "?")] = counts.get(d.get("reason", "?"), 0) + 1
+    return counts
+
+
 def run(cfg: Config) -> dict:
     """Run every stage that has not run yet. Raises LLMHandoffRequired when the hand-off
     adapter needs an answer; returns the report when the run is finished."""
@@ -329,8 +345,24 @@ def run(cfg: Config) -> dict:
         "date": cfg.run_date.isoformat(), "timings": {}, "llm_usage": {}}
     report["prompt_versions"] = {t: prompts.load(t)[2] for t in prompts.SCHEMAS}
     report.pop("failed", None)
+    report.pop("trace", None)         # of an earlier process of this run folder
     t = report["timings"]
     progress = {"stage": "collect"}   # named in report["failed"] when the run stops with an error
+    trace = cfg.observer.start_run(
+        run_date=cfg.run_date.isoformat(),
+        tags=["ai-brief", "aws" if cfg.store is not None else "local"] + (["test"] if cfg.test_run else []),
+        metadata={**{f"prompt_{k}": v for k, v in report["prompt_versions"].items()}, "dry_run": cfg.dry_run},
+        redact=(cfg.to,))
+    if trace.id:
+        report["trace"] = {"id": trace.id}
+    outcome: dict = {"error": None, "handoff": False}
+
+    def code_stage(span, name, fn, numbers):
+        with trace.span(span) as sp:
+            cached = os.path.exists(cfg.path(name))
+            data = _stage(cfg, name, fn, t)
+            sp.update(output=numbers(data), metadata={"cached": cached})
+            return data
 
     def llm_stage(name, fn):
         def wrapped():
@@ -340,25 +372,41 @@ def run(cfg: Config) -> dict:
         return _stage(cfg, name + ".json", wrapped, t)
 
     try:
-        cands = _stage(cfg, "candidates.json", lambda: collect(cfg), t)
+        cands = code_stage("collect", "candidates.json", lambda: collect(cfg), lambda d: {
+            "collected": d["collected"], "shortlisted": len(d["stories"]), "hiring_candidates": len(d["hiring"]),
+            "sources": len(d["sources"]), "sources_failed": sum(1 for s in d["sources"] if s["error"])})
         progress["stage"] = "triage"
-        choice = llm_stage("triage", lambda: triage(cfg, cands))
+        choice = llm_stage("triage", lambda: triage(cfg, cands, trace))
         progress["stage"] = "deep"
-        deep = _stage(cfg, "deep.json", lambda: deep_read(cfg, cands, choice), t)
+        deep = code_stage("deep-read", "deep.json", lambda: deep_read(cfg, cands, choice), lambda d: {
+            "pages_read": len(d["items"]) + len(d["hiring"]),
+            "pages_ok": sum(1 for i in list(d["items"].values()) + list(d["hiring"].values()) if i["checks"]["page_ok"]),
+            "official_originals": sum(1 for i in d["items"].values() if i.get("official_source")),
+            "unknown_ids": len(d["unknown_ids"])})
         progress["stage"] = "compose"
-        answer = llm_stage("compose", lambda: compose(cfg, deep))
+        answer = llm_stage("compose", lambda: compose(cfg, deep, trace))
 
         progress["stage"] = "assemble"
-        if not os.path.exists(cfg.path("brief.json")):
-            brief, vlog = assemble(answer, deep["items"], deep["hiring"], run_date=cfg.run_date, is_monday=cfg.is_monday)
-            vlog["thumbnails"] = add_thumbnails(cfg, brief)
-            save_json(cfg.path("verification.json"), vlog)
-            save_json(cfg.path("brief.json"), brief)
-        brief = load_json(cfg.path("brief.json"))
-        render(cfg, brief)
-        errors, warnings, stats = validate_email.main(cfg.path("brief.json"), cfg.path("out"))
-        save_json(cfg.path("validation.json"), {"ok": not errors, "errors": errors, "warnings": warnings, "stats": stats})
-        vlog = load_json(cfg.path("verification.json"))
+        with trace.span("assemble") as sp:
+            cached = os.path.exists(cfg.path("brief.json"))
+            if not cached:
+                brief, vlog = assemble(answer, deep["items"], deep["hiring"], run_date=cfg.run_date, is_monday=cfg.is_monday)
+                vlog["thumbnails"] = add_thumbnails(cfg, brief)
+                save_json(cfg.path("verification.json"), vlog)
+                save_json(cfg.path("brief.json"), brief)
+            brief = load_json(cfg.path("brief.json"))
+            vlog = load_json(cfg.path("verification.json"))
+            sp.update(metadata={"cached": cached}, output={
+                "stories_accepted": len(vlog["accepted"]), "dropped_by_code": len(vlog["dropped_by_code"]),
+                "dropped_reasons": _reasons(vlog["dropped_by_code"]), "rejected_by_model": len(vlog["rejected_by_model"]),
+                "thumbnails": sum(1 for x in vlog["thumbnails"] if x["status"] == "image")})
+        with trace.span("render-validate") as sp:
+            render(cfg, brief)
+            errors, warnings, stats = validate_email.main(cfg.path("brief.json"), cfg.path("out"))
+            save_json(cfg.path("validation.json"), {"ok": not errors, "errors": errors, "warnings": warnings, "stats": stats})
+            sp.update(output={"validation_ok": not errors, "errors": [str(e)[:200] for e in errors[:10]],
+                              "warnings": len(warnings)},
+                      **({"level": "WARNING", "status_message": "validation failed"} if errors else {}))
         report.update({
             "collected": cands["collected"], "shortlisted": len(cands["stories"]),
             "hiring_candidates": len(cands["hiring"]),
@@ -376,15 +424,24 @@ def run(cfg: Config) -> dict:
             report["delivery"] = {"status": "dry-run"}
         else:
             progress["stage"] = "deliver"
-            try:
-                report["delivery"] = deliver(cfg, brief)
-            except DeliveryBlocked as e:
-                report["delivery"] = {"status": "skipped", "reason": str(e)}
+            with trace.span("deliver") as sp:
+                try:
+                    report["delivery"] = deliver(cfg, brief)
+                except DeliveryBlocked as e:
+                    report["delivery"] = {"status": "skipped", "reason": str(e)}
+                sp.update(output={k: report["delivery"][k] for k in ("status", "transport") if k in report["delivery"]})
         return report
     except LLMHandoffRequired:
+        outcome["handoff"] = True
         raise   # a stop that is continued later, not a failure
     except BaseException as e:  # noqa: BLE001 - also the run time limit, which is a BaseException
         report["failed"] = {"stage": progress["stage"], "error": f"{type(e).__name__}: {str(e)[:300]}"}
+        outcome["error"] = e
         raise
     finally:
-        save_json(cfg.path("report.json"), report)
+        try:
+            ref = trace.finish(report, error=outcome["error"], handoff=outcome["handoff"])
+            if ref:
+                report["trace"] = ref
+        finally:
+            save_json(cfg.path("report.json"), report)

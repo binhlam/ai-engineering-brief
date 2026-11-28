@@ -108,7 +108,7 @@ def test_gemini_sends_schema_and_reports_usage():
     res = GeminiLLM(client=client, models=["gemini-a"]).complete_json(REQ)
     assert res.data == GOOD
     assert res.usage == {"adapter": "gemini", "prompt_version": "", "model": "gemini-a",
-                         "input_tokens": 900, "output_tokens": 250}
+                         "input_tokens": 900, "output_tokens": 250, "thinking_tokens": 50, "cached_input_tokens": 0}
     model, contents, config = client.calls[0]
     assert (model, contents) == ("gemini-a", '{"x": 1}')
     assert config["system_instruction"] == "system text" and config["response_json_schema"] == schemas.TRIAGE
