@@ -141,7 +141,7 @@ def text_of(payload):
 def test_slack_run_message_names_what_happened():
     p = notify.run_message("agent-ai-brief-deploy", REPORT, duration_s=312.4, s3_uri="s3://b/runs/2026-11-27/x/")
     assert p["channel"] == "agent-ai-brief-deploy" and p["text"] == "AI brief 2026-11-27 sent"
-    assert p["blocks"][1]["text"]["text"].startswith(":white_check_mark:")
+    assert p["blocks"][1]["text"]["text"].startswith(":deploy-live:")
     assert p["attachments"][0]["color"] == notify.GREEN
     body = text_of(p)
     for part in ("sent via ses", "11 accepted (Community 2, Official 9)", "gemini-4-argon",

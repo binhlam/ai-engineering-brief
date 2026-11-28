@@ -41,7 +41,7 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "${local.github_oidc_host}:sub"
-      values   = ["repo:${var.github_repository}:ref:${var.github_ref}"]
+      values   = ["${coalesce(var.github_oidc_subject_prefix, "repo:${var.github_repository}")}:ref:${var.github_ref}"]
     }
   }
 }

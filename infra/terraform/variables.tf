@@ -131,3 +131,9 @@ variable "github_ref" {
   type        = string
   default     = "refs/heads/main"
 }
+
+variable "github_oidc_subject_prefix" {
+  description = "Prefix of the OIDC subject claim GitHub issues for the repository. Repositories with immutable subjects use repo:<owner>@<owner id>/<repo>@<repo id>; read it with: gh api repos/<owner>/<repo>/actions/oidc/customization/sub. Null = repo:<github_repository>."
+  type        = string
+  default     = null
+}

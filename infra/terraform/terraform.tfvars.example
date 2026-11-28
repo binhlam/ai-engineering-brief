@@ -30,3 +30,4 @@ mail_from = "brief@lbapps.dev"
 
 # Turn the daily 07:00 Europe/Berlin schedule on only after a successful manual run.
 # schedule_enabled = true
+# github_oidc_subject_prefix = "repo:<owner>@<owner id>/<repo>@<repo id>"   # gh api repos/<owner>/<repo>/actions/oidc/customization/sub
