@@ -10,7 +10,7 @@ def cand(title, url="https://example.com/x", tier="Official", published="2026-11
 
 def test_canonical_url_drops_tracking_www_and_slash():
     assert (selection.canonical_url("http://www.Example.com/a/?utm_source=x&id=2#frag")
-            == "https://example.com/a?id=2")
+            == "https://example.com/a?id=QA-BROKEN")
 
 
 def test_tier_for_url(tiers):
