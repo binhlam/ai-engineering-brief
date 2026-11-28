@@ -8,7 +8,43 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  SLACK_CHANNEL: agent-ai-brief-deploy
+
 jobs:
+  notify-start:
+    # First message of the timeline in Slack: the checks are running.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Post the start to Slack
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: .github/scripts/notify-slack.sh ci-started
+
+  lint:
+    # Workflow files: syntax, expressions and the shell of every run step (actionlint + shellcheck).
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 -color
+      - name: Notification script syntax
+        run: bash -n .github/scripts/notify-slack.sh
+
   test:
     # Unit, injection and pipeline tests in the same Amazon Linux 2023 image used in production.
     # Native runner architecture: the tests do not depend on arm64 vs x86_64.
@@ -18,10 +54,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build test image (Amazon Linux 2023, Python 3.11)
         run: docker build --target test -t ai-engineering-brief:test .
-      - name: Run tests with coverage
-        run: docker run --rm ai-engineering-brief:test
+      - name: Run tests with coverage (at least 90 %)
+        run: docker run --rm ai-engineering-brief:test pytest --cov=brief --cov-fail-under=90 -p no:cacheprovider
       - name: Build runtime image
         run: docker build --target runtime -t ai-engineering-brief:latest .
+      - name: Runtime image starts and has the AWS client
+        run: |
+          docker run --rm ai-engineering-brief:latest run --help
+          docker run --rm --entrypoint python ai-engineering-brief:latest -c "import boto3, brief.mail.ses, brief.store, brief.notify"
 
   ui:
     # The email rendered by Chromium (Playwright) at phone, tablet and desktop widths, with and
@@ -57,3 +97,37 @@ jobs:
           docker build --target test -t ai-engineering-brief:test .
           docker run --rm ai-engineering-brief:test python -c "from brief import prompts; [print(prompts.load(t)[2]) for t in prompts.SCHEMAS]"
           docker run --rm ai-engineering-brief:test pytest -q tests/test_injection.py -p no:cacheprovider
+
+  notify-result:
+    # Outcome of the checks, for every pull request run and every push to main, also when one failed.
+    needs: [lint, test, ui, prompt-check]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Post the result to Slack
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          UI: ${{ needs.ui.result }}
+          PROMPT: ${{ needs.prompt-check.result }}
+        run: .github/scripts/notify-slack.sh ci-result
+
+  deploy:
+    # Only a push to main deploys, and only after every check passed.
+    needs: [lint, test, ui, prompt-check]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
