@@ -12,6 +12,9 @@ runs/<date>/
   thumbs/ out/ preview/   thumbnails, email render, browser preview
   validation.json   the gate before delivery
   report.json       run summary
+
+With a run store (S3, see store.py) the "sent today" marker is also kept there. A run with a
+subject prefix (BRIEF_SUBJECT_PREFIX) is a test run: it neither honours nor writes any marker.
 """
 from __future__ import annotations
 
@@ -28,7 +31,7 @@ from zoneinfo import ZoneInfo
 
 from . import feeds, net, pages, render_email, selection, thumbnail, validate_email
 from .assemble import assemble
-from .llm import LLM, LLMRequest
+from .llm import LLM, LLMHandoffRequired, LLMRequest
 from .mail import Email, Mailer
 from .models import Candidate
 from . import prompts
@@ -70,6 +73,13 @@ class Config:
     topics: dict = field(default_factory=lambda: load_json(PKG / "config/topics.json"))
     tiers: dict = field(default_factory=lambda: load_json(PKG / "config/tiers.json"))
     shortlist_size: int = 80
+    subject_prefix: str = ""      # prepended to the email subject; non-empty marks a test run
+    store: object | None = None   # store.S3RunStore when BRIEF_S3_BUCKET is set
+
+    @property
+    def test_run(self) -> bool:
+        """A run with a subject prefix is a test: it ignores and does not write the sent marker."""
+        return bool(self.subject_prefix.strip())
 
     @property
     def run_date(self) -> Date:
@@ -229,27 +239,45 @@ def sent_marker(cfg: Config) -> str:
     return os.path.join(os.path.dirname(cfg.run_dir.rstrip("/")), "sent", cfg.run_date.isoformat())
 
 
-def mark_sent(cfg: Config, info: dict) -> None:
+def mark_sent(cfg: Config, info: dict) -> dict:
+    """Write the marker that blocks a second delivery today: the local file and, with a run
+    store, the S3 object. The mail is already out when this runs, so a store error is recorded
+    in the result (`marker_error`) and not raised."""
     info = {**info, "at": datetime.now(BERLIN).isoformat()}
     os.makedirs(os.path.dirname(sent_marker(cfg)), exist_ok=True)
     save_json(sent_marker(cfg), info)
+    if cfg.store is not None:
+        try:
+            info["marker"] = cfg.store.mark_sent(cfg.run_date.isoformat(), info)
+        except Exception as e:  # noqa: BLE001 - never turn a sent email into a failed run
+            info["marker_error"] = f"{type(e).__name__}: {str(e)[:200]}"
     report_path = cfg.path("report.json")
     if os.path.exists(report_path):  # keep the run report in step with what actually happened
         report = load_json(report_path)
         report["delivery"] = info
         save_json(report_path, report)
+    return info
 
 
 def deliver(cfg: Config, brief: dict) -> dict:
-    if os.path.exists(sent_marker(cfg)):
-        raise DeliveryBlocked(f"already sent today ({sent_marker(cfg)})")
-    email = Email(to=cfg.to, subject=SUBJECT.format(date=brief["date"]),
+    if not cfg.test_run:
+        if os.path.exists(sent_marker(cfg)):
+            raise DeliveryBlocked(f"already sent today ({sent_marker(cfg)})")
+        if cfg.store is not None:
+            # On Fargate the local disk is empty every run, so the S3 marker is the source of
+            # truth. An S3 error here is raised: sending without the answer could send twice.
+            day = cfg.run_date.isoformat()
+            if cfg.store.sent(day) is not None:
+                raise DeliveryBlocked(f"already sent today ({cfg.store.uri(cfg.store.marker_key(day))})")
+    email = Email(to=cfg.to, subject=cfg.subject_prefix + SUBJECT.format(date=brief["date"]),
                   html=Path(cfg.path("out", "brief.html")).read_text(encoding="utf-8"),
                   text=Path(cfg.path("out", "brief.txt")).read_text(encoding="utf-8"),
                   attachments=load_json(cfg.path("out", "attachments.json")))
     result = cfg.mailer.deliver(email)
     if result.get("status") == "sent":
-        mark_sent(cfg, result)
+        if cfg.test_run:
+            return {**result, "marker": "not written (test run: BRIEF_SUBJECT_PREFIX is set)"}
+        return mark_sent(cfg, result)
     return result
 
 
@@ -300,7 +328,9 @@ def run(cfg: Config) -> dict:
     report = load_json(cfg.path("report.json")) if os.path.exists(cfg.path("report.json")) else {
         "date": cfg.run_date.isoformat(), "timings": {}, "llm_usage": {}}
     report["prompt_versions"] = {t: prompts.load(t)[2] for t in prompts.SCHEMAS}
+    report.pop("failed", None)
     t = report["timings"]
+    progress = {"stage": "collect"}   # named in report["failed"] when the run stops with an error
 
     def llm_stage(name, fn):
         def wrapped():
@@ -311,10 +341,14 @@ def run(cfg: Config) -> dict:
 
     try:
         cands = _stage(cfg, "candidates.json", lambda: collect(cfg), t)
+        progress["stage"] = "triage"
         choice = llm_stage("triage", lambda: triage(cfg, cands))
+        progress["stage"] = "deep"
         deep = _stage(cfg, "deep.json", lambda: deep_read(cfg, cands, choice), t)
+        progress["stage"] = "compose"
         answer = llm_stage("compose", lambda: compose(cfg, deep))
 
+        progress["stage"] = "assemble"
         if not os.path.exists(cfg.path("brief.json")):
             brief, vlog = assemble(answer, deep["items"], deep["hiring"], run_date=cfg.run_date, is_monday=cfg.is_monday)
             vlog["thumbnails"] = add_thumbnails(cfg, brief)
@@ -341,10 +375,16 @@ def run(cfg: Config) -> dict:
         elif cfg.dry_run:
             report["delivery"] = {"status": "dry-run"}
         else:
+            progress["stage"] = "deliver"
             try:
                 report["delivery"] = deliver(cfg, brief)
             except DeliveryBlocked as e:
                 report["delivery"] = {"status": "skipped", "reason": str(e)}
         return report
+    except LLMHandoffRequired:
+        raise   # a stop that is continued later, not a failure
+    except BaseException as e:  # noqa: BLE001 - also the run time limit, which is a BaseException
+        report["failed"] = {"stage": progress["stage"], "error": f"{type(e).__name__}: {str(e)[:300]}"}
+        raise
     finally:
         save_json(cfg.path("report.json"), report)

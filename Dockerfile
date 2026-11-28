@@ -9,16 +9,16 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 
-# Runtime image: the package plus the Claude and Gemini API clients.
+# Runtime image: the package plus the Claude and Gemini API clients and boto3 (SES, S3).
 FROM base AS runtime
-RUN pip install --no-cache-dir ".[api,gemini]"
+RUN pip install --no-cache-dir ".[api,gemini,aws]"
 USER brief
 ENTRYPOINT ["brief"]
 CMD ["--help"]
 
 # Test image: same OS and Python, plus the tests.
 FROM base AS test
-RUN pip install --no-cache-dir -e ".[dev]" pytest-cov
+RUN pip install --no-cache-dir -e ".[dev,aws]" pytest-cov
 COPY tests ./tests
 USER brief
 ENV COVERAGE_FILE=/tmp/.coverage
