@@ -176,7 +176,7 @@ def card(s, imgs):
         {meta(s)}
       </div>"""
     return column(inner, CARD_W, "col card",
-                  f"margin:0 {GAP}px 14px;background:#ffffff;border:1px solid {LINE};border-radius:12px;box-sizing:border-box")
+                  f"min-width:600px;margin:0 {GAP}px 14px;background:#ffffff;border:1px solid {LINE};border-radius:12px;box-sizing:border-box")
 
 
 def grid(cells, widths):
