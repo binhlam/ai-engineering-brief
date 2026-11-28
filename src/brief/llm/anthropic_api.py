@@ -49,4 +49,7 @@ class AnthropicLLM:
         u = response.usage
         usage = {"adapter": "anthropic", "prompt_version": req.version, "model": getattr(response, "model", self.model),
                  "input_tokens": u.input_tokens, "output_tokens": u.output_tokens}
+        for key in ("cache_read_input_tokens", "cache_creation_input_tokens"):   # only with prompt caching
+            if isinstance(getattr(u, key, None), int) and getattr(u, key):
+                usage[key] = getattr(u, key)
         return LLMResult(validate(data, req.schema), usage)

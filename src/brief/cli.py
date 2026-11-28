@@ -11,7 +11,8 @@ Exit codes of `run`: 0 finished (see report), 10 a model answer is needed (hand-
 
 After every `run`, when the environment asks for it: the run folder is copied to S3
 (BRIEF_S3_BUCKET) and one notice is posted to Slack (SLACK_BOT_TOKEN + BRIEF_SLACK_CHANNEL).
-Neither can change the exit code.
+With LANGFUSE_PUBLIC_KEY + LANGFUSE_SECRET_KEY the run is traced in Langfuse (see observe.py) and
+the trace is flushed on every exit path. None of these can change the exit code.
 """
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from . import notify, pipeline, store
+from . import notify, observe, pipeline, store
 from .llm import LLMHandoffRequired, LLMOutputInvalid
 
 EXIT_OK, EXIT_FAILED, EXIT_SENT, EXIT_LLM, EXIT_API_FAILED = 0, 1, 3, 10, 11
@@ -149,6 +150,15 @@ def make_notifier():
     return notify.from_env()
 
 
+def make_observer() -> observe.Observer:
+    """Langfuse when both keys hold a real value (placeholders such as UNSET count as not set)."""
+    try:
+        return observe.from_env(is_set=key_is_set)
+    except Exception as e:  # noqa: BLE001 - observability must never stop a run
+        print(json.dumps({"observer_error": f"{type(e).__name__}: {str(e)[:300]}"}), file=sys.stderr)
+        return observe.Observer()
+
+
 def cmd_run(args) -> int:
     if not args.to and not args.dry_run:
         print("error: --to or BRIEF_TO is required unless --dry-run", file=sys.stderr)
@@ -156,9 +166,11 @@ def cmd_run(args) -> int:
     started = time.monotonic()
     out = {"report": None, "failure": None, "handoff": False}
     cfg = None
+    observer = make_observer()
     try:
         with time_limit(max_seconds(args.llm)):
             cfg = build_config(args)
+            cfg.observer = observer
             return _run(cfg, args, out)
     except RunTimeout as e:
         out["failure"] = str(e)
@@ -168,6 +180,7 @@ def cmd_run(args) -> int:
         out["failure"] = out["failure"] or f"{type(e).__name__}: {str(e)[:300]}"
         raise
     finally:
+        observer.shutdown()   # flush the trace first: also after a failure, exit 11 and the time limit
         finish(cfg, out, time.monotonic() - started)
 
 
@@ -216,7 +229,7 @@ def finish(cfg: pipeline.Config | None, out: dict, duration_s: float) -> None:
             day = cfg.run_date.isoformat() if cfg is not None else datetime.now(pipeline.BERLIN).date().isoformat()
             payload = notify.failure_message(
                 notifier.channel, day=day, stage=failed_stage(cfg, out), error=out["failure"] or "unknown error",
-                duration_s=duration_s, s3_uri=s3_uri, subject_prefix=prefix)
+                duration_s=duration_s, s3_uri=s3_uri, subject_prefix=prefix, trace=run_trace(cfg))
         else:
             report = {**out["report"], "run_store": upload} if upload else out["report"]
             payload = notify.run_message(notifier.channel, report, duration_s=duration_s, s3_uri=s3_uri,
@@ -226,6 +239,14 @@ def finish(cfg: pipeline.Config | None, out: dict, duration_s: float) -> None:
             print(json.dumps({"slack_notice": result}), file=sys.stderr)
     except Exception as e:  # noqa: BLE001 - reporting must never change the outcome of the run
         print(json.dumps({"finish_error": f"{type(e).__name__}: {str(e)[:300]}"}), file=sys.stderr)
+
+
+def run_trace(cfg: pipeline.Config | None) -> dict | None:
+    """The Langfuse trace of the run ({"id", "url"}) as the pipeline wrote it into report.json."""
+    try:
+        return pipeline.load_json(cfg.path("report.json")).get("trace") if cfg is not None else None
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def failed_stage(cfg: pipeline.Config | None, out: dict) -> str:

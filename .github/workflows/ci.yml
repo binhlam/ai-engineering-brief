@@ -61,7 +61,7 @@ jobs:
       - name: Runtime image starts and has the AWS client
         run: |
           docker run --rm ai-engineering-brief:latest run --help
-          docker run --rm --entrypoint python ai-engineering-brief:latest -c "import boto3, brief.mail.ses, brief.store, brief.notify"
+          docker run --rm --entrypoint python ai-engineering-brief:latest -c "import boto3, langfuse, brief.mail.ses, brief.store, brief.notify, brief.observe"
 
   ui:
     # The email rendered by Chromium (Playwright) at phone, tablet and desktop widths, with and

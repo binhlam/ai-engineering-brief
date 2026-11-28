@@ -41,6 +41,8 @@ UTF-8, no comments. Then re-run the pipeline command.
 
 
 class HandoffLLM:
+    adapter = "handoff"   # no model is called by this process; observe.py records a span, not a generation
+
     def __init__(self, directory: str):
         self.dir = directory
 

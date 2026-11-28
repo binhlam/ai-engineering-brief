@@ -25,6 +25,7 @@ feeds (RSS/Atom, sitemap, HN, arXiv) ──► date window ─► keyword score 
 | `mail.Mailer` | `OutboxMailer`: writes `outbox/email.json` for the Gmail connector | `SesMailer`: Amazon SES v2 API with the task role (`--mail ses`); `SmtpMailer`: Gmail app password or SES SMTP (`--mail smtp`) |
 | run store | the run folder and `runs/sent/<date>` on the local disk | `S3RunStore`: sent marker and a copy of every run folder in S3 (`BRIEF_S3_BUCKET`) |
 | run notice | none (the Claude Code session reports) | `SlackNotifier`: one message per run (`SLACK_BOT_TOKEN`, `BRIEF_SLACK_CHANNEL`) |
+| run trace | none (`observe.Observer()`, a no-op) | Langfuse, when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set (works locally too) |
 
 Prompts and JSON schemas live in `src/brief/prompts/` and are identical for both adapters.
 Switching to the API means changing `--llm handoff` to `--llm api`; nothing else changes.
@@ -69,8 +70,58 @@ Environment:
 | `BRIEF_S3_BUCKET` | turns the S3 run store on (see below). Unset: nothing touches S3 |
 | `SLACK_BOT_TOKEN` + `BRIEF_SLACK_CHANNEL` | both set: one Slack message after every run. The channel is a name such as `my-channel`; the bot must be a member |
 | `BRIEF_MAX_SECONDS` | hard limit for one run in seconds; `0` = none. Default: none, except 2700 (45 min) for `--llm api` with `BRIEF_S3_BUCKET` set |
+| `LANGFUSE_PUBLIC_KEY` + `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`, `LANGFUSE_CAPTURE_CONTENT` | both keys set: the run is traced in Langfuse (see "Observability") |
 
-None of the last five is set on a local run, so the local behaviour is the one described above.
+None of the five from `AWS_REGION` to `BRIEF_MAX_SECONDS` is set on a local run, so the local behaviour is the one described above.
+
+## Observability
+
+With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set (in `.env` locally, in the task environment
+on AWS), every `brief run` is one trace in [Langfuse](https://langfuse.com). Without both keys
+nothing is loaded and nothing is sent; empty values, `UNSET` and `placeholder…` count as not set.
+`src/brief/observe.py` is the only place that talks to the SDK (`langfuse>=5.2,<6`, the optional
+dependency group `observability`, installed in the runtime and test images).
+
+**What is traced**
+
+- One trace per run, named `ai-brief-run`. Tags: `ai-brief`, `aws` (with `BRIEF_S3_BUCKET`) or
+  `local`, and `test` when `BRIEF_SUBJECT_PREFIX` is set. Metadata: run date, the two prompt
+  versions, dry-run flag, and a release id when `BRIEF_RELEASE`, `BRIEF_IMAGE` or `GITHUB_SHA` is in
+  the environment. The processes of one day (a hand-off run is three) share the session
+  `ai-brief-<date>`.
+- One span per code stage with counts only: `collect` (items collected, shortlisted, failed
+  sources), `deep-read` (pages read, pages usable), `assemble` (stories accepted, dropped by code
+  with a count per reason, rejected by the model, thumbnails), `render-validate` (validation result
+  and its error texts), `deliver` (status and transport). A stage answered from the run folder is
+  marked `cached`.
+- One generation per model call (`triage`, `compose`): the model that answered, the adapter, the
+  prompt version, token usage and the duration. Gemini's thinking tokens and cached tokens are
+  reported in their own buckets (`output_reasoning_tokens`, `input_cached_tokens`) and taken out of
+  `output` and `input`. Providers and Gemini models that failed before the answer are in the
+  metadata (`failed_providers`, `failed_models`); the duration includes those attempts. A stage
+  already answered in the run folder makes no generation. With the hand-off adapter no model is
+  called by this process, so the step is a plain span marked `adapter: handoff`.
+- Scores on the trace: `stories_accepted`, `dropped_by_code`, `rejected_by_model`, `validation_ok`
+  (1 or 0).
+- The trace id and, when Langfuse answers the project lookup, the link are written to
+  `report.json` (`trace`) and shown as a `Trace` line in the Slack notice.
+
+**What is sent**
+
+- By default also the model input (system prompt and the JSON built from the public news pages) and
+  the model output of `triage` and `compose`: this is what shows why a story was chosen, and the
+  brief processes public news text only. A text over 200,000 characters is cut, not refused.
+- `LANGFUSE_CAPTURE_CONTENT=false`: token usage, counts and metadata only.
+- Never: API keys, tokens, environment values, the email itself or the recipient address (it is
+  removed from error texts before they are sent).
+
+**Failure behaviour and how to turn it off**
+
+Every SDK error is logged on stderr and ignored; tracing cannot change the result or the exit code
+of a run. The client has its own tracer provider and is flushed before the process exits, also after
+a failure, exit 11 and the time limit (with Langfuse unreachable this added about 3 s in a test
+without network). To turn tracing off, remove either key; `LANGFUSE_BASE_URL` selects the region
+(default `https://cloud.langfuse.com`, EU).
 
 ## AWS run
 
@@ -108,7 +159,8 @@ Task contract with the infrastructure (`infra/`): ECR repository `ai-engineering
 cluster `ai-brief`, task family `ai-brief`, container `brief` with command
 `["run","--llm","api","--mail","ses"]`, log group `/ai-brief`, and the environment `BRIEF_HOME=/tmp/runs`,
 `BRIEF_S3_BUCKET`, `BRIEF_MAIL_FROM`, `BRIEF_SLACK_CHANNEL`, `BRIEF_SUBJECT_PREFIX`, `BRIEF_TO`,
-`GEMINI_API_KEY`, `SLACK_BOT_TOKEN`, `AWS_REGION`. The task role needs `s3:GetObject`,
+`GEMINI_API_KEY`, `SLACK_BOT_TOKEN`, `AWS_REGION`, and optionally `LANGFUSE_PUBLIC_KEY`,
+`LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`, `LANGFUSE_CAPTURE_CONTENT` (not yet in `infra/`). The task role needs `s3:GetObject`,
 `s3:PutObject` and `s3:ListBucket` on the bucket (without `ListBucket` S3 answers 403 instead of
 404 for a missing marker and every run fails) and `ses:SendEmail` for `BRIEF_MAIL_FROM`.
 
