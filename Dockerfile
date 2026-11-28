@@ -28,7 +28,7 @@ CMD ["pytest", "--cov=brief", "-p", "no:cacheprovider"]
 # Playwright's own Linux image ships Chromium and its system libraries; Amazon Linux is not a
 # supported Playwright host. This stage only renders HTML, so the OS difference does not matter.
 FROM mcr.microsoft.com/playwright/python:v1.49.0-noble AS uitest
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UI_ARTIFACTS=/artifacts
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UI_ARTIFACTS=/artifacts UI_TESTS_REQUIRED=1
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src

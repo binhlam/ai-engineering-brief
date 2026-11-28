@@ -69,7 +69,15 @@ $(line deploy waiting)"
     lines="$(checks "${LINT:-}" "${TEST:-}" "${UI:-}" "${PROMPT:-}")"
     checks_ok=false
     [ "${LINT:-}" = "success" ] && [ "${TEST:-}" = "success" ] && [ "${UI:-}" = "success" ] && [ "${PROMPT:-}" = "success" ] && checks_ok=true
-    if [ "$event" = "pull_request" ]; then
+    # A run replaced by a newer push is cancelled, not failed: say so in grey instead of raising a red alarm.
+    any_failed=false; any_cancelled=false
+    for r in "${LINT:-}" "${TEST:-}" "${UI:-}" "${PROMPT:-}"; do
+      [ "$r" = "failure" ] && any_failed=true
+      [ "$r" = "cancelled" ] && any_cancelled=true
+    done
+    if ! $checks_ok && ! $any_failed && $any_cancelled; then
+      icon=":white_circle:"; color="$GREY"; headline="CI run cancelled for ${label}"; sub="Usually replaced by a newer push; see the newer run."
+    elif [ "$event" = "pull_request" ]; then
       if $checks_ok; then
         icon=":white_check_mark:"; color="$GREEN"; headline="CI passed for ${label}"; sub="The pull request is ready to review and merge."
       else
@@ -117,7 +125,7 @@ links="<${commit_url}|${sha:0:7}> by ${GITHUB_ACTOR:-unknown} · <${run_url}|wor
 # Label line and headline as in the other report channels; the details sit behind a colour bar.
 payload="$(jq -n \
   --arg channel "$SLACK_CHANNEL" --arg text "$headline" --arg color "$color" \
-  --arg kicker "AI BRIEF · $(printf '%s' "$branch" | tr '[:lower:]' '[:upper:]')" \
+  --arg kicker "AI BRIEF · $(printf '%s' "$branch" | tr '[:lower:]' '[:upper:]' | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')" \
   --arg headline "$icon  $headline" --arg sub "$sub" --arg lines "$lines" --arg what "$what" --arg links "$links" \
   '{channel:$channel, text:$text, unfurl_links:false, unfurl_media:false,
     blocks: [
