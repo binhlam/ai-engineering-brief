@@ -12,7 +12,10 @@ import tempfile
 
 import pytest
 
-pw = pytest.importorskip("playwright.sync_api")
+if os.environ.get("UI_TESTS_REQUIRED"):   # set in the UI test image: a missing browser must fail, not skip
+    import playwright.sync_api as pw
+else:
+    pw = pytest.importorskip("playwright.sync_api")
 
 from brief import render_email  # noqa: E402
 
