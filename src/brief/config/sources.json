@@ -1,0 +1,295 @@
+{
+ "_doc": "Feeds the collector reads. kind: rss | atom (both parsed the same way), sitemap, hn, arxiv. tier is the tier of the publisher itself; HN items are re-tiered by the linked domain. base adds to the keyword score; always=true keeps every item in the date window even without a keyword hit (official AI-lab feeds). path_filter keeps only sitemap URLs containing one of the given paths. days overrides the default 3-day window for that source.",
+ "sources": [
+  {
+   "name": "Anthropic news",
+   "kind": "sitemap",
+   "url": "https://www.anthropic.com/sitemap.xml",
+   "path_filter": [
+    "/news/",
+    "/engineering/"
+   ],
+   "tier": "Official",
+   "base": 6,
+   "always": true
+  },
+  {
+   "name": "Claude Code releases",
+   "kind": "atom",
+   "url": "https://github.com/anthropics/claude-code/releases.atom",
+   "tier": "Official",
+   "base": 3,
+   "always": true
+  },
+  {
+   "name": "Anthropic Python SDK releases",
+   "kind": "atom",
+   "url": "https://github.com/anthropics/anthropic-sdk-python/releases.atom",
+   "tier": "Official",
+   "base": 1,
+   "always": true
+  },
+  {
+   "name": "OpenAI",
+   "kind": "rss",
+   "url": "https://openai.com/news/rss.xml",
+   "tier": "Official",
+   "base": 4,
+   "always": true
+  },
+  {
+   "name": "Google AI blog",
+   "kind": "rss",
+   "url": "https://blog.google/technology/ai/rss/",
+   "tier": "Official",
+   "base": 3,
+   "always": true
+  },
+  {
+   "name": "Google DeepMind",
+   "kind": "rss",
+   "url": "https://deepmind.google/blog/rss.xml",
+   "tier": "Official",
+   "base": 3,
+   "always": true
+  },
+  {
+   "name": "Google for Developers",
+   "kind": "rss",
+   "url": "https://developers.googleblog.com/rss/",
+   "tier": "Official",
+   "base": 2
+  },
+  {
+   "name": "Google Research",
+   "kind": "rss",
+   "url": "https://research.google/blog/rss/",
+   "tier": "Official",
+   "base": 2
+  },
+  {
+   "name": "Google Cloud blog",
+   "kind": "rss",
+   "url": "https://cloudblog.withgoogle.com/rss/",
+   "tier": "Official",
+   "base": 1
+  },
+  {
+   "name": "Meta Engineering",
+   "kind": "rss",
+   "url": "https://engineering.fb.com/feed/",
+   "tier": "Official",
+   "base": 2,
+   "days": 5
+  },
+  {
+   "name": "Microsoft DevBlogs",
+   "kind": "rss",
+   "url": "https://devblogs.microsoft.com/feed/",
+   "tier": "Official",
+   "base": 1
+  },
+  {
+   "name": "AWS Machine Learning blog",
+   "kind": "rss",
+   "url": "https://aws.amazon.com/blogs/machine-learning/feed/",
+   "tier": "Official",
+   "base": 1
+  },
+  {
+   "name": "AWS News blog",
+   "kind": "rss",
+   "url": "https://aws.amazon.com/blogs/aws/feed/",
+   "tier": "Official",
+   "base": 1
+  },
+  {
+   "name": "NVIDIA Developer blog",
+   "kind": "rss",
+   "url": "https://developer.nvidia.com/blog/feed/",
+   "tier": "Official",
+   "base": 1
+  },
+  {
+   "name": "Hugging Face blog",
+   "kind": "rss",
+   "url": "https://huggingface.co/blog/feed.xml",
+   "tier": "Official",
+   "base": 2
+  },
+  {
+   "name": "Databricks",
+   "kind": "rss",
+   "url": "https://www.databricks.com/feed",
+   "tier": "Official",
+   "base": 3,
+   "always": true,
+   "days": 5
+  },
+  {
+   "name": "Snowflake",
+   "kind": "rss",
+   "url": "https://www.snowflake.com/feed/",
+   "tier": "Official",
+   "base": 2,
+   "days": 5
+  },
+  {
+   "name": "dbt Labs",
+   "kind": "rss",
+   "url": "https://www.getdbt.com/blog/rss.xml",
+   "tier": "Official",
+   "base": 2,
+   "days": 5
+  },
+  {
+   "name": "Airbnb Engineering",
+   "kind": "rss",
+   "url": "https://medium.com/feed/airbnb-engineering",
+   "tier": "Official",
+   "base": 1,
+   "days": 5
+  },
+  {
+   "name": "Netflix TechBlog",
+   "kind": "rss",
+   "url": "https://netflixtechblog.com/feed",
+   "tier": "Official",
+   "base": 1,
+   "days": 5
+  },
+  {
+   "name": "Pinterest Engineering",
+   "kind": "rss",
+   "url": "https://medium.com/feed/pinterest-engineering",
+   "tier": "Official",
+   "base": 1,
+   "days": 5
+  },
+  {
+   "name": "Spotify Engineering",
+   "kind": "rss",
+   "url": "https://engineering.atspotify.com/feed/",
+   "tier": "Official",
+   "base": 1,
+   "days": 5
+  },
+  {
+   "name": "Shopify Engineering",
+   "kind": "atom",
+   "url": "https://shopify.engineering/blog.atom",
+   "tier": "Official",
+   "base": 1,
+   "days": 5
+  },
+  {
+   "name": "Zalando Engineering",
+   "kind": "atom",
+   "url": "https://engineering.zalando.com/atom.xml",
+   "tier": "Official",
+   "base": 1,
+   "days": 5
+  },
+  {
+   "name": "The Verge",
+   "kind": "rss",
+   "url": "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml",
+   "tier": "Press",
+   "base": 1
+  },
+  {
+   "name": "TechCrunch",
+   "kind": "rss",
+   "url": "https://techcrunch.com/category/artificial-intelligence/feed/",
+   "tier": "Press",
+   "base": 1
+  },
+  {
+   "name": "Ars Technica",
+   "kind": "rss",
+   "url": "https://feeds.arstechnica.com/arstechnica/technology-lab",
+   "tier": "Press",
+   "base": 0
+  },
+  {
+   "name": "InfoQ",
+   "kind": "rss",
+   "url": "https://feed.infoq.com/ai-ml-data-eng/",
+   "tier": "Press",
+   "base": 1
+  },
+  {
+   "name": "The Register",
+   "kind": "atom",
+   "url": "https://www.theregister.com/software/ai_ml/headlines.atom",
+   "tier": "Press",
+   "base": 0
+  },
+  {
+   "name": "VentureBeat",
+   "kind": "rss",
+   "url": "https://venturebeat.com/category/ai/feed/",
+   "tier": "Press",
+   "base": 0
+  },
+  {
+   "name": "The Decoder",
+   "kind": "rss",
+   "url": "https://the-decoder.com/feed/",
+   "tier": "Press",
+   "base": 1
+  },
+  {
+   "name": "heise online",
+   "kind": "atom",
+   "url": "https://www.heise.de/rss/heise-atom.xml",
+   "tier": "Press",
+   "base": 0
+  },
+  {
+   "name": "Golem",
+   "kind": "atom",
+   "url": "https://rss.golem.de/rss.php?feed=ATOM1.0",
+   "tier": "Press",
+   "base": 0
+  },
+  {
+   "name": "t3n",
+   "kind": "rss",
+   "url": "https://t3n.de/rss.xml",
+   "tier": "Press",
+   "base": 0
+  },
+  {
+   "name": "Simon Willison",
+   "kind": "atom",
+   "url": "https://simonwillison.net/atom/everything/",
+   "tier": "Community",
+   "base": 1
+  },
+  {
+   "name": "arXiv text-to-SQL",
+   "kind": "arxiv",
+   "url": "http://export.arxiv.org/api/query?search_query=all:%22text-to-SQL%22&sortBy=submittedDate&sortOrder=descending&max_results=25",
+   "tier": "Official",
+   "base": 2,
+   "always": true,
+   "days": 7
+  },
+  {
+   "name": "Hacker News",
+   "kind": "hn",
+   "url": "https://hn.algolia.com/api/v1/search_by_date?tags=story&numericFilters=points%3E100&hitsPerPage=100",
+   "tier": "Community",
+   "base": 0
+  },
+  {
+   "name": "Indeed Hiring Lab DE",
+   "kind": "rss",
+   "url": "https://www.hiringlab.org/de/feed/",
+   "tier": "Official",
+   "base": 1,
+   "topic": "hiring"
+  }
+ ]
+}

@@ -1,0 +1,9 @@
+.venv/
+runs/
+.git/
+**/__pycache__/
+*.egg-info/
+.pytest_cache/
+.coverage
+.env
+artifacts/

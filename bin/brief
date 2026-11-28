@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Run the brief CLI inside the Amazon Linux 2023 container, never on the host Python.
+# The run folder is mounted at the same absolute path inside the container, so every path the
+# pipeline prints (hand-off requests, outbox attachments) is valid on the host as well.
+#   bin/brief [brief args...]     e.g. bin/brief --to me@example.com run
+#   bin/brief test                run the unit tests in the container
+#   bin/brief ui-test             render the email in Chromium at phone/tablet/desktop widths;
+#                                 screenshots in artifacts/ui/
+#   bin/brief build               rebuild the images
+set -euo pipefail
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUNS="${BRIEF_HOME:-$REPO/runs}"
+IMAGE=ai-engineering-brief
+PLATFORM=linux/arm64
+
+src_hash() { (cd "$REPO" && find src pyproject.toml Dockerfile -type f -not -path '*/__pycache__/*' -print0 \
+  | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-16); }
+
+ensure_docker() {
+  docker info >/dev/null 2>&1 && return 0
+  if [[ "$(uname)" == "Darwin" ]]; then
+    open -ga Docker   # start Docker Desktop in the background (scheduled runs after a reboot)
+    for _ in $(seq 1 60); do docker info >/dev/null 2>&1 && return 0; sleep 2; done
+  fi
+  echo '{"status": "error", "error": "Docker is not running"}' >&2
+  exit 1
+}
+
+build() {
+  docker build -q --platform "$PLATFORM" --target runtime --label "brief.src=$(src_hash)" -t "$IMAGE:latest" "$REPO" >/dev/null
+  docker build -q --platform "$PLATFORM" --target test -t "$IMAGE:test" "$REPO" >/dev/null
+}
+
+ensure_docker
+case "${1:-}" in
+  build) build; echo "built $IMAGE:latest and $IMAGE:test"; exit 0 ;;
+  test)  build; exec docker run --rm --platform "$PLATFORM" "$IMAGE:test" ;;
+  ui-test)
+    docker build -q --platform "$PLATFORM" --target uitest -t "$IMAGE:uitest" "$REPO" >/dev/null
+    mkdir -p "$REPO/artifacts/ui"
+    exec docker run --rm --platform "$PLATFORM" --user "$(id -u):$(id -g)" -e HOME=/tmp \
+      -v "$REPO/artifacts/ui:/artifacts" "$IMAGE:uitest" ;;
+esac
+# Rebuild when the code changed since the image was built (a content hash stored as an image label),
+# so a scheduled run never uses a stale image.
+WANT="$(src_hash)"
+HAVE="$(docker image inspect -f '{{ index .Config.Labels "brief.src" }}' "$IMAGE:latest" 2>/dev/null || true)"
+if [[ "$WANT" != "$HAVE" ]]; then
+  docker build -q --platform "$PLATFORM" --target runtime --label "brief.src=$WANT" -t "$IMAGE:latest" "$REPO" >/dev/null \
+    || { echo '{"status": "error", "error": "image build failed (is Docker able to pull images?)"}' >&2; exit 1; }
+fi
+mkdir -p "$RUNS"
+ENV_ARGS=()
+for v in BRIEF_TO BRIEF_LLM BRIEF_MAIL BRIEF_MODEL BRIEF_EFFORT ANTHROPIC_API_KEY \
+         GEMINI_API_KEY BRIEF_LLM_PROVIDER BRIEF_GEMINI_MODELS \
+         BRIEF_SMTP_HOST BRIEF_SMTP_PORT BRIEF_SMTP_USER BRIEF_SMTP_PASSWORD BRIEF_MAIL_FROM; do
+  [[ -n "${!v:-}" ]] && ENV_ARGS+=(-e "$v")
+done
+# Secrets live in an untracked .env next to the code (see .env.example); never on the command line.
+[[ -f "$REPO/.env" ]] && ENV_ARGS+=(--env-file "$REPO/.env")
+exec docker run --rm --platform "$PLATFORM" --user "$(id -u):$(id -g)" \
+  -v "$RUNS:$RUNS" -e BRIEF_HOME="$RUNS" ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} \
+  "$IMAGE:latest" "$@"

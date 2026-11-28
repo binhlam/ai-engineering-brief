@@ -1,0 +1,16 @@
+{
+  "_doc": "Keyword scoring. A keyword matches as a whole word or phrase, case-insensitive. Title hits count double. Each topic counts once per item. 'hiring' items go to the Germany hiring section, not to the stories.",
+  "min_score": 3,
+  "topics": {
+    "ai_coding": {"weight": 3, "keywords": ["coding agent", "ai coding", "code review", "copilot", "cursor", "claude code", "codex", "agentic coding", "pull request", "swe-bench", "terminal-bench", "vibe coding", "context engineering", "prompt engineering", "evals", "mcp", "model context protocol", "tool use", "function calling"]},
+    "anthropic": {"weight": 4, "keywords": ["anthropic", "claude", "opus", "sonnet", "haiku"]},
+    "frontier_labs": {"weight": 2, "keywords": ["openai", "gpt", "gemini", "deepmind", "llama", "meta ai", "xai", "grok", "mistral", "deepseek", "qwen", "nvidia", "frontier model"]},
+    "agents": {"weight": 3, "keywords": ["agent", "agents", "agentic", "multi-agent", "langgraph", "autogen", "crewai", "agent sdk", "prompt injection", "guardrails"]},
+    "models": {"weight": 2, "keywords": ["model release", "new model", "benchmark", "context window", "open-weight", "open weights", "reasoning model", "llm", "large language model", "arc-agi", "gpqa", "lmarena"]},
+    "data_engineering": {"weight": 3, "keywords": ["data engineering", "etl", "elt", "data pipeline", "pipelines", "lakehouse", "data warehouse", "databricks", "snowflake", "bigquery", "dbt", "spark", "kafka", "iceberg", "delta lake", "data quality", "semantic layer"]},
+    "text_to_sql": {"weight": 5, "keywords": ["text-to-sql", "text to sql", "nl2sql", "nl-to-sql", "natural language to sql", "sql generation", "schema linking", "bird benchmark", "spider benchmark"]},
+    "big_tech": {"weight": 1, "keywords": ["google", "microsoft", "amazon", "aws", "meta", "apple", "sap", "siemens", "bosch", "mercedes"]},
+    "generic_ai": {"weight": 1, "keywords": ["ai", "artificial intelligence", "machine learning", "genai", "generative ai", "ki", "künstliche intelligenz"]},
+    "hiring": {"weight": 0, "keywords": ["fachkräftemangel", "it-fachkräfte", "it-fachkräftemangel", "stellenanzeigen", "stellenmarkt", "arbeitsmarkt", "jobmarkt", "gehaltsreport", "gehälter", "gehaltsstudie", "tech jobs", "job postings", "hiring lab", "blue card", "blaue karte", "bitkom-studie", "stepstone"]}
+  }
+}
