@@ -142,9 +142,45 @@ def test_gemini_models_from_env(monkeypatch):
 def test_api_provider_follows_the_key():
     assert api_provider({"ANTHROPIC_API_KEY": "k", "GEMINI_API_KEY": "g"}) == "anthropic"
     assert api_provider({"ANTHROPIC_API_KEY": "", "GEMINI_API_KEY": "g"}) == "gemini"
-    assert api_provider({"GEMINI_API_KEY": "g", "BRIEF_LLM_PROVIDER": "anthropic"}) == "anthropic"
+    assert api_provider({"GEMINI_API_KEY": "g", "BRIEF_LLM_PROVIDER": "anthropic"}) == "gemini"  # no Claude key
     with pytest.raises(SystemExit):
         api_provider({})
+
+
+def test_placeholder_keys_do_not_count():
+    from brief.cli import api_providers, key_is_set
+    for v in ("", "UNSET", "unset", "placeholder-set-out-of-band", "changeme", None, "  "):
+        assert not key_is_set(v), v
+    assert key_is_set("sk-ant-real") and key_is_set("AIzaReal")
+    # the cloud case: Claude key still a placeholder -> Gemini; store the Claude key -> Claude first, Gemini reserve
+    assert api_providers({"ANTHROPIC_API_KEY": "placeholder-set-out-of-band", "GEMINI_API_KEY": "g"}) == ["gemini"]
+    assert api_providers({"ANTHROPIC_API_KEY": "sk-ant-real", "GEMINI_API_KEY": "g"}) == ["anthropic", "gemini"]
+    assert api_providers({"ANTHROPIC_API_KEY": "sk-ant-real", "GEMINI_API_KEY": "UNSET"}) == ["anthropic"]
+    assert api_providers({"ANTHROPIC_API_KEY": "a", "GEMINI_API_KEY": "g", "BRIEF_LLM_PROVIDER": "gemini"}) == ["gemini", "anthropic"]
+    with pytest.raises(SystemExit):
+        api_providers({"ANTHROPIC_API_KEY": "UNSET", "GEMINI_API_KEY": "placeholder-x"})
+
+
+def test_fallback_llm_uses_the_next_provider_and_records_the_failure():
+    from brief.llm import LLMResult
+    from brief.llm.fallback import FallbackLLM
+
+    class Boom:
+        def complete_json(self, req):
+            raise RuntimeError("401 invalid key")
+
+    class Fine:
+        def complete_json(self, req):
+            return LLMResult(GOOD, {"adapter": "gemini"})
+
+    res = FallbackLLM([("anthropic", Boom()), ("gemini", Fine())]).complete_json(REQ)
+    assert res.data == GOOD and res.usage["adapter"] == "gemini"
+    assert res.usage["failed_providers"][0]["provider"] == "anthropic"
+    assert "failed_providers" not in FallbackLLM([("gemini", Fine())]).complete_json(REQ).usage
+    with pytest.raises(LLMOutputInvalid, match="every model provider failed"):
+        FallbackLLM([("anthropic", Boom())]).complete_json(REQ)
+    with pytest.raises(ValueError):
+        FallbackLLM([])
 
 
 def test_gemini_default_model_order(monkeypatch):
