@@ -44,6 +44,8 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 -color
       - name: Notification script syntax
         run: bash -n .github/scripts/notify-slack.sh
+      - name: QA actionlint error (undefined step id)
+        run: echo "qa ${{ steps.qa_missing.outputs.value }}"
 
   test:
     # Unit, injection and pipeline tests in the same Amazon Linux 2023 image used in production.
