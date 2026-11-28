@@ -1,6 +1,6 @@
 # AI Engineering Brief
 
-A daily email of verified AI-engineering news. Code does the collecting and the checking; a
+A daily e-mail of verified AI-engineering news. Code does the collecting and the checking; a
 model does only what needs judgment: choosing what is worth reading and writing the summaries.
 
 ```
