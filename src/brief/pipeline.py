@@ -1,0 +1,350 @@
+"""The daily run. Every stage writes its result into the run folder and is skipped when that
+file already exists, so a run can stop at a model hand-off and continue where it left off.
+
+runs/<date>/
+  candidates.json   collect: feeds -> date window -> scoring -> duplicates -> shortlist
+  llm/              model requests/answers (hand-off adapter)
+  triage.json       model: which shortlisted items to read in full
+  deep.json         code: page text + mechanical checks for those items
+  compose.json      model: verified selection + written content
+  brief.json        code: answer merged with checked facts (render input)
+  verification.json what was accepted, dropped by code, rejected by the model
+  thumbs/ out/ preview/   thumbnails, email render, browser preview
+  validation.json   the gate before delivery
+  report.json       run summary
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from datetime import date as Date
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+from zoneinfo import ZoneInfo
+
+from . import feeds, net, pages, render_email, selection, thumbnail, validate_email
+from .assemble import assemble
+from .llm import LLM, LLMRequest
+from .mail import Email, Mailer
+from .models import Candidate
+from . import prompts
+
+BERLIN = ZoneInfo("Europe/Berlin")
+PKG = Path(__file__).parent
+STORY_DAYS = 3
+SUBJECT = "Daily AI Engineering News Brief - {date}"
+
+
+def load_json(path) -> dict:
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_json(path, data) -> None:
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+class DeliveryBlocked(Exception):
+    pass
+
+
+@dataclass
+class Config:
+    run_dir: str
+    to: str
+    now: datetime
+    llm: LLM
+    mailer: Mailer
+    dry_run: bool = False
+    fetch: Callable = net.fetch
+    find_thumbnail: Callable = thumbnail.find
+    download_thumbnail: Callable = thumbnail.download
+    sources: dict = field(default_factory=lambda: load_json(PKG / "config/sources.json"))
+    topics: dict = field(default_factory=lambda: load_json(PKG / "config/topics.json"))
+    tiers: dict = field(default_factory=lambda: load_json(PKG / "config/tiers.json"))
+    shortlist_size: int = 80
+
+    @property
+    def run_date(self) -> Date:
+        return self.now.astimezone(BERLIN).date()
+
+    @property
+    def is_monday(self) -> bool:
+        return self.run_date.weekday() == 0
+
+    def path(self, *parts: str) -> str:
+        return os.path.join(self.run_dir, *parts)
+
+
+# ---------------- stages ----------------
+
+def collect(cfg: Config) -> dict:
+    def one(src, attempts=2):
+        err = None
+        for _ in range(attempts):  # one retry: feeds fail transiently (rate limits, error pages)
+            try:
+                r = cfg.fetch(src["url"], timeout=20, accept="application/rss+xml, application/atom+xml, application/xml, application/json, */*")
+                if r.status != 200:
+                    err = f"HTTP {r.status}"
+                    continue
+                return src, feeds.parse(r.body, src), None
+            except Exception as e:  # noqa: BLE001 - one broken feed must not stop the run
+                err = f"{type(e).__name__}: {str(e)[:100]}"
+        return src, [], err
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        results = list(pool.map(one, cfg.sources["sources"]))
+    items, report = [], []
+    for src, found, err in results:
+        items += found
+        report.append({"source": src["name"], "items": len(found), "error": err})
+    picked = selection.build(items, now=cfg.now, tiers=cfg.tiers, scorer=selection.Scorer(cfg.topics),
+                             story_days=STORY_DAYS, hiring_days=30 if cfg.is_monday else 7,
+                             limit=cfg.shortlist_size)
+    return {"collected": len(items), "sources": report,
+            "stories": [c.to_dict() for c in picked["stories"]],
+            "hiring": [c.to_dict() for c in picked["hiring"]]}
+
+
+def _brief_line(c: dict) -> dict:
+    return {"id": c["id"], "title": c["title"], "source": c["source"], "tier": c["tier"],
+            "published": (c["published"] or "")[:10], "topics": c["topics"], "score": c["score"],
+            "also_covered_by": [o["source"] for o in c["corroborated_by"]],
+            "hn_points": c["points"] or None, "feed_text": c["summary"][:300]}
+
+
+def triage(cfg: Config, cands: dict) -> tuple[dict, dict]:
+    user = json.dumps({"date": cfg.run_date.isoformat(), "is_monday": cfg.is_monday,
+                       "story_candidates": [_brief_line(c) for c in cands["stories"]],
+                       "hiring_candidates": [_brief_line(c) for c in cands["hiring"]]},
+                      ensure_ascii=False, indent=1)
+    system, schema, version = prompts.load("triage")
+    req = LLMRequest("triage", system, user, schema, version)
+    res = cfg.llm.complete_json(req)
+    return res.data, res.usage
+
+
+def _read_one(cfg: Config, c: dict, days: int) -> dict:
+    try:
+        r = cfg.fetch(c["url"], timeout=25, accept="text/html,application/xhtml+xml")
+        page = pages.parse_page(r.body) if r.status == 200 else {"title": "", "published": None, "text": "", "words": 0}
+        final, status = r.url, r.status
+    except Exception as e:  # noqa: BLE001
+        page, final, status = {"title": "", "published": None, "text": "", "words": 0, "error": str(e)[:120]}, c["url"], 0
+    checks = pages.checks(c, final, status, page, now=cfg.now, days=days, tiers=cfg.tiers)
+    item = dict(c)
+    item["url"] = final.replace("http://", "https://", 1) if checks["same_site"] else c["url"]
+    if c.get("title_from_slug") and page.get("title"):
+        item["title"] = page["title"]   # sitemap items only have a slug as title
+    item["checks"], item["text"] = checks, page.get("text", "")
+    item["official_source"] = None
+    if checks["page_ok"] and not checks["official_domain"]:
+        item["official_source"] = _read_original(cfg, page, item["url"])
+    return item
+
+
+def _read_original(cfg: Config, page: dict, article_url: str) -> dict | None:
+    """Press and community items: fetch the official page the article links to, if any."""
+    href = pages.official_link(page, article_url, cfg.tiers)
+    if not href:
+        return None
+    try:
+        r = cfg.fetch(href, timeout=20, accept="text/html,application/xhtml+xml")
+    except Exception:  # noqa: BLE001
+        return None
+    if r.status != 200:
+        return None
+    original = pages.parse_page(r.body)
+    if original.get("words", 0) < 60 or selection.tier_for_url(r.url, cfg.tiers) != "Official":
+        return None
+    return {"url": r.url.replace("http://", "https://", 1), "title": original["title"],
+            "published": original["published"], "text": " ".join(original["text"].split()[:400])}
+
+
+def deep_read(cfg: Config, cands: dict, choice: dict) -> dict:
+    stories = {c["id"]: c for c in cands["stories"]}
+    hiring = {c["id"]: c for c in cands["hiring"]}
+    want_s = [stories[x["id"]] for x in choice["selected"] if x["id"] in stories]
+    want_h = [hiring[x["id"]] for x in choice["hiring"] if x["id"] in hiring]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        s_items = list(pool.map(lambda c: _read_one(cfg, c, c.get("window_days") or STORY_DAYS), want_s))
+        h_items = list(pool.map(lambda c: _read_one(cfg, c, 30 if cfg.is_monday else 7), want_h))
+    return {"items": {i["id"]: i for i in s_items}, "hiring": {i["id"]: i for i in h_items},
+            "unknown_ids": [x["id"] for x in choice["selected"] + choice["hiring"]
+                            if x["id"] not in stories and x["id"] not in hiring]}
+
+
+def _compose_line(i: dict) -> dict:
+    ch = i["checks"]
+    return {"id": i["id"], "source": i["source"], "feed_tier": i["tier"], "url": i["url"],
+            "title": i["title"], "published": ch.get("published"),
+            "checks": {k: v for k, v in ch.items() if k != "published"},
+            "corroborated_by": i["corroborated_by"], "hn_points": i["points"] or None,
+            "article_text": i["text"], "official_source": i.get("official_source")}
+
+
+def compose(cfg: Config, deep: dict) -> tuple[dict, dict]:
+    usable = [i for i in deep["items"].values() if i["checks"]["page_ok"]]
+    user = json.dumps({"date": cfg.run_date.isoformat(), "is_monday": cfg.is_monday,
+                       "items": [_compose_line(i) for i in usable],
+                       "hiring_items": [_compose_line(i) for i in deep["hiring"].values() if i["checks"]["page_ok"]]},
+                      ensure_ascii=False, indent=1)
+    system, schema, version = prompts.load("compose")
+    req = LLMRequest("compose", system, user, schema, version)
+    res = cfg.llm.complete_json(req)
+    return res.data, res.usage
+
+
+def add_thumbnails(cfg: Config, brief: dict) -> list[dict]:
+    log = []
+    for i, s in enumerate(brief["stories"]):
+        r = cfg.find_thumbnail(s["url"])
+        if r.get("image") and r.get("status") in ("ok", "unverified"):
+            r = cfg.download_thumbnail(r, cfg.path("thumbs"), i)
+        if r.get("file"):
+            s["image_file"], s["image_url"] = r["file"], r["image"]
+        log.append({"story": i, "status": "image" if r.get("file") else "fallback", "reason": r.get("reason", "")})
+    return log
+
+
+def render(cfg: Config, brief: dict) -> None:
+    for sub, preview in (("out", False), ("preview", True)):
+        out = cfg.path(sub)
+        os.makedirs(out, exist_ok=True)
+        page, atts = render_email.render(brief, preview)
+        Path(out, "brief.html").write_text(page, encoding="utf-8")
+        Path(out, "brief.txt").write_text(render_email.plain(brief), encoding="utf-8")
+        if not preview:
+            save_json(os.path.join(out, "attachments.json"), atts)
+
+
+def sent_marker(cfg: Config) -> str:
+    return os.path.join(os.path.dirname(cfg.run_dir.rstrip("/")), "sent", cfg.run_date.isoformat())
+
+
+def mark_sent(cfg: Config, info: dict) -> None:
+    info = {**info, "at": datetime.now(BERLIN).isoformat()}
+    os.makedirs(os.path.dirname(sent_marker(cfg)), exist_ok=True)
+    save_json(sent_marker(cfg), info)
+    report_path = cfg.path("report.json")
+    if os.path.exists(report_path):  # keep the run report in step with what actually happened
+        report = load_json(report_path)
+        report["delivery"] = info
+        save_json(report_path, report)
+
+
+def deliver(cfg: Config, brief: dict) -> dict:
+    if os.path.exists(sent_marker(cfg)):
+        raise DeliveryBlocked(f"already sent today ({sent_marker(cfg)})")
+    email = Email(to=cfg.to, subject=SUBJECT.format(date=brief["date"]),
+                  html=Path(cfg.path("out", "brief.html")).read_text(encoding="utf-8"),
+                  text=Path(cfg.path("out", "brief.txt")).read_text(encoding="utf-8"),
+                  attachments=load_json(cfg.path("out", "attachments.json")))
+    result = cfg.mailer.deliver(email)
+    if result.get("status") == "sent":
+        mark_sent(cfg, result)
+    return result
+
+
+# ---------------- driver ----------------
+
+# Files each stage writes. Resetting a stage removes its files and those of all later stages.
+# Model answers (llm/<task>.response.json) are kept so they can be corrected and reused;
+# reset with --from triage/compose also removes that stage's request so it is written again.
+STAGES = {
+    "collect": ["candidates.json"],
+    "triage": ["triage.json", "llm/triage.request.json", "llm/triage.request.md"],
+    "deep": ["deep.json"],
+    "compose": ["compose.json", "llm/compose.request.json", "llm/compose.request.md"],
+    "assemble": ["brief.json", "verification.json", "validation.json", "thumbs", "out", "preview", "outbox"],
+}
+
+
+def reset(cfg: Config, stage: str) -> list[str]:
+    import shutil
+    names = list(STAGES)
+    removed = []
+    for name in names[names.index(stage):]:
+        for rel in STAGES[name]:
+            p = cfg.path(rel)
+            if os.path.isdir(p):
+                shutil.rmtree(p)
+                removed.append(rel)
+            elif os.path.exists(p):
+                os.remove(p)
+                removed.append(rel)
+    return removed
+
+def _stage(cfg: Config, name: str, fn: Callable[[], dict], timings: dict) -> dict:
+    path = cfg.path(name)
+    if os.path.exists(path):
+        return load_json(path)
+    t = time.monotonic()
+    data = fn()
+    timings[name] = round(time.monotonic() - t, 1)
+    save_json(path, data)
+    return data
+
+
+def run(cfg: Config) -> dict:
+    """Run every stage that has not run yet. Raises LLMHandoffRequired when the hand-off
+    adapter needs an answer; returns the report when the run is finished."""
+    os.makedirs(cfg.run_dir, exist_ok=True)
+    report = load_json(cfg.path("report.json")) if os.path.exists(cfg.path("report.json")) else {
+        "date": cfg.run_date.isoformat(), "timings": {}, "llm_usage": {}}
+    report["prompt_versions"] = {t: prompts.load(t)[2] for t in prompts.SCHEMAS}
+    t = report["timings"]
+
+    def llm_stage(name, fn):
+        def wrapped():
+            data, usage = fn()
+            report["llm_usage"][name] = usage
+            return data
+        return _stage(cfg, name + ".json", wrapped, t)
+
+    try:
+        cands = _stage(cfg, "candidates.json", lambda: collect(cfg), t)
+        choice = llm_stage("triage", lambda: triage(cfg, cands))
+        deep = _stage(cfg, "deep.json", lambda: deep_read(cfg, cands, choice), t)
+        answer = llm_stage("compose", lambda: compose(cfg, deep))
+
+        if not os.path.exists(cfg.path("brief.json")):
+            brief, vlog = assemble(answer, deep["items"], deep["hiring"], run_date=cfg.run_date, is_monday=cfg.is_monday)
+            vlog["thumbnails"] = add_thumbnails(cfg, brief)
+            save_json(cfg.path("verification.json"), vlog)
+            save_json(cfg.path("brief.json"), brief)
+        brief = load_json(cfg.path("brief.json"))
+        render(cfg, brief)
+        errors, warnings, stats = validate_email.main(cfg.path("brief.json"), cfg.path("out"))
+        save_json(cfg.path("validation.json"), {"ok": not errors, "errors": errors, "warnings": warnings, "stats": stats})
+        vlog = load_json(cfg.path("verification.json"))
+        report.update({
+            "collected": cands["collected"], "shortlisted": len(cands["stories"]),
+            "hiring_candidates": len(cands["hiring"]),
+            "sources_failed": [s for s in cands["sources"] if s["error"]],
+            "read_in_full": len(deep["items"]) + len(deep["hiring"]),
+            "accepted": len(vlog["accepted"]), "dropped_by_code": vlog["dropped_by_code"],
+            "rejected_by_model": len(vlog["rejected_by_model"]),
+            "thumbnails": sum(1 for x in vlog["thumbnails"] if x["status"] == "image"),
+            "validation": {"ok": not errors, "errors": errors, "warnings": warnings, "stats": stats},
+            "preview": cfg.path("preview", "brief.html"),
+        })
+        if errors:
+            report["delivery"] = {"status": "blocked", "reason": "validation failed"}
+        elif cfg.dry_run:
+            report["delivery"] = {"status": "dry-run"}
+        else:
+            try:
+                report["delivery"] = deliver(cfg, brief)
+            except DeliveryBlocked as e:
+                report["delivery"] = {"status": "skipped", "reason": str(e)}
+        return report
+    finally:
+        save_json(cfg.path("report.json"), report)

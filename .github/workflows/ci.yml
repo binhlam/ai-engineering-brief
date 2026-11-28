@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # Unit, injection and pipeline tests in the same Amazon Linux 2023 image used in production.
+    # Native runner architecture: the tests do not depend on arm64 vs x86_64.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build test image (Amazon Linux 2023, Python 3.11)
+        run: docker build --target test -t ai-engineering-brief:test .
+      - name: Run tests with coverage
+        run: docker run --rm ai-engineering-brief:test
+      - name: Build runtime image
+        run: docker build --target runtime -t ai-engineering-brief:latest .
+
+  ui:
+    # The email rendered by Chromium (Playwright) at phone, tablet and desktop widths, with and
+    # without its <style> block. Screenshots are kept as a build artifact for review.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build UI test image (Playwright + Chromium)
+        run: docker build --target uitest -t ai-engineering-brief:uitest .
+      - name: Layout tests
+        run: |
+          mkdir -p artifacts/ui && chmod 777 artifacts/ui
+          docker run --rm -v "$PWD/artifacts/ui:/artifacts" ai-engineering-brief:uitest
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: email-layout-screenshots
+          path: artifacts/ui/*.png
+          retention-days: 14
+
+  prompt-check:
+    # Any change under src/brief/prompts/ must keep the untrusted-data rule and shows the new
+    # prompt versions in the job log. The model-graded eval (tier 2) is added once an API key
+    # exists; see the project notes in Obsidian, "04 - Roadmap".
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prompt versions and guard tests
+        run: |
+          docker build --target test -t ai-engineering-brief:test .
+          docker run --rm ai-engineering-brief:test python -c "from brief import prompts; [print(prompts.load(t)[2]) for t in prompts.SCHEMAS]"
+          docker run --rm ai-engineering-brief:test pytest -q tests/test_injection.py -p no:cacheprovider
