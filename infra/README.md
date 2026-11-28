@@ -12,7 +12,7 @@ EventBridge Scheduler  ai-brief-daily  (07:00 Europe/Berlin, DISABLED until you 
         ▼
 ECS cluster ai-brief ─ Fargate task ai-brief (arm64, 1 vCPU / 2 GB), container `brief`
         │   image   ECR ai-engineering-brief:<image_tag>
-        │   secrets SSM /ai-brief/{ANTHROPIC_API_KEY,GEMINI_API_KEY,SLACK_BOT_TOKEN,BRIEF_TO}
+        │   secrets SSM /ai-brief/{ANTHROPIC_API_KEY,GEMINI_API_KEY,SLACK_BOT_TOKEN,BRIEF_TO,LANGFUSE_PUBLIC_KEY,LANGFUSE_SECRET_KEY}
         │   logs    CloudWatch /ai-brief
         ├─► S3 ai-brief-runs-<account_id>   (runs/ 30 days, sent/ 90 days)
         └─► SES (from var.mail_from only)
@@ -50,7 +50,7 @@ anything other than a normal container exit or a manual stop (for example
 Note that `brief run` exits 3 for "already sent today"; with the default this raises the
 alarm. Set `ok_exit_codes = [0, 3]` if a second run on one day should stay silent.
 
-**Secrets.** Terraform creates the four SSM parameters with a placeholder and ignores later
+**Secrets.** Terraform creates the six SSM parameters with a placeholder and ignores later
 changes of the value, so real values are never in the repo or in a plan. One caveat: when
 Terraform refreshes, the provider reads the current value into the state file (marked
 sensitive). The state bucket is private, encrypted and versioned; treat read access to it as
