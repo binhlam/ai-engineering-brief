@@ -61,6 +61,10 @@ MEASURE = """() => {
   return {
     scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth,
     cardCount: cards.length, firstRow, maxPerRow: Math.max(...Object.values(rows)),
+    lastCardLeft: cards.length ? Math.round(Math.min(...cards.filter(c => Math.abs(c.top - cards[cards.length - 1].top) < 2).map(c => c.left))) : 0,
+    lastRowCount: cards.length ? cards.filter(c => Math.abs(c.top - cards[cards.length - 1].top) < 2).length : 0,
+    firstCardLeft: cards.length ? Math.round(cards[0].left) : 0,
+    pageHeight: document.documentElement.scrollHeight,
     minCardWidth: Math.min(...cards.map(c => c.width)),
     cardsOutside: cards.filter(c => c.left < -1 || c.right > window.innerWidth + 1).length,
     heroSideBySide: Math.abs(r(img).top - r(txt).top) < 4 && r(txt).left >= r(img).right - 1,
@@ -85,6 +89,11 @@ def test_layout(browser, pages_html, variant, name, width, height, per_row, side
     assert m["cardCount"] == 11
     assert m["cardsOutside"] == 0, m
     assert m["firstRow"] == per_row and m["maxPerRow"] == per_row, m
+    # 11 cards: the last row is incomplete at 2 and 3 per row; it must start at the left edge
+    # of the grid like the rows above, not centred.
+    if per_row > 1:
+        assert m["lastRowCount"] < per_row, m
+        assert abs(m["lastCardLeft"] - m["firstCardLeft"]) <= 1, m
     assert m["minCardWidth"] >= min(280, width - 60), m          # never squeezed into slivers
     assert m["overflowing"] == 0, m                              # no words cut or spilling out
     assert m["minFont"] >= 11, m

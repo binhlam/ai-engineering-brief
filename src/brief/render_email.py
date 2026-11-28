@@ -179,9 +179,20 @@ def card(s, imgs):
                   f"margin:0 {GAP}px 14px;background:#ffffff;border:1px solid {LINE};border-radius:12px;box-sizing:border-box")
 
 
-def grid(cells, widths):
-    """Wrapping row of inline-block columns, centred; equal widths, natural heights."""
-    return f'<div class="grid" style="font-size:0;text-align:center;padding:14px 0 0">{mso_wrap(cells, widths)}</div>'
+def grid(cells, widths, fill_width=None, fill_count=0):
+    """Wrapping row of inline-block columns, centred; equal widths, natural heights.
+
+    The block of columns is centred in the sheet, but an incomplete last row must start at the left
+    like the rows above it. Invisible zero-height fillers of column width complete that row, so the
+    centring applies to a full row and the real columns keep their left position (works for any
+    number of columns per row, without CSS support)."""
+    fillers = ""
+    if fill_width and fill_count:
+        one = (f'<div class="col-fill" aria-hidden="true" style="display:inline-block;vertical-align:top;width:100%;'
+               f'max-width:{fill_width}px;margin:0 {GAP}px;height:0;line-height:0;font-size:0;box-sizing:border-box"></div>')
+        fillers = "<!--[if !mso]><!-->" + one * fill_count + "<!--<![endif]-->"
+    return (f'<div class="grid" style="font-size:0;text-align:center;padding:14px 0 0">{mso_wrap(cells, widths)}'
+            f'{fillers}</div>')
 
 
 def section_label(text):
@@ -239,7 +250,7 @@ def render(data, preview=False):
     if len(stories) > 1:
         body += section_label("More stories")
         cards = [card(s, imgs) for s in stories[1:]]
-        body += in_pad(grid(cards, [CARD_W + 2 * GAP] * len(cards)))
+        body += in_pad(grid(cards, [CARD_W + 2 * GAP] * len(cards), fill_width=CARD_W, fill_count=2))
     side = []
     if data.get("hiring"):
         side.append(panel("Germany SE hiring", hiring_inner(data["hiring"])))
