@@ -7,3 +7,4 @@ runs/
 .coverage
 .env
 artifacts/
+infra/

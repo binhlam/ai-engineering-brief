@@ -29,6 +29,10 @@ feeds (RSS/Atom, sitemap, HN, arXiv) ──► date window ─► keyword score 
 Prompts and JSON schemas live in `src/brief/prompts/` and are identical for both adapters.
 Switching to the API means changing `--llm handoff` to `--llm api`; nothing else changes.
 
+`--llm api` chooses the provider from the keys present: Claude when `ANTHROPIC_API_KEY` holds a real
+key, otherwise Gemini (`GEMINI_API_KEY`); with both, Claude runs first and Gemini is the reserve.
+Empty values, `UNSET` and `placeholder…` count as not set, so changing provider is a key change only.
+
 ## Usage
 
 Everything runs in an Amazon Linux 2023 container (arm64, Python 3.11), the same OS family as

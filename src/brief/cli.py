@@ -71,26 +71,48 @@ def time_limit(seconds: int):
         signal.signal(signal.SIGALRM, previous)
 
 
-def api_provider(env=os.environ) -> str:
-    """`--llm api` uses Claude when ANTHROPIC_API_KEY is set, else Gemini when GEMINI_API_KEY is set,
-    so switching providers means changing the key. BRIEF_LLM_PROVIDER forces one."""
+PROVIDER_KEYS = {"anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY"}   # in order of preference
+UNSET_VALUES = ("", "unset", "none", "changeme")
+
+
+def key_is_set(value: str | None) -> bool:
+    """A real key, not an empty value or the placeholder a secret store was created with
+    (SSM cannot hold an empty string, so unused keys carry a placeholder such as "UNSET")."""
+    v = (value or "").strip().lower()
+    return v not in UNSET_VALUES and not v.startswith("placeholder")
+
+
+def api_providers(env=os.environ) -> list[str]:
+    """Providers `--llm api` will try, in order. The rule is the key: Claude when ANTHROPIC_API_KEY
+    holds a real key, then Gemini when GEMINI_API_KEY does. So moving to Claude means storing its key,
+    and nothing else; the other provider, if its key is still there, becomes the reserve.
+    BRIEF_LLM_PROVIDER=anthropic|gemini puts that provider first."""
+    available = [name for name, var in PROVIDER_KEYS.items() if key_is_set(env.get(var))]
     forced = env.get("BRIEF_LLM_PROVIDER", "").strip().lower()
-    if forced in ("anthropic", "gemini"):
-        return forced
-    if env.get("ANTHROPIC_API_KEY"):
-        return "anthropic"
-    if env.get("GEMINI_API_KEY"):
-        return "gemini"
-    raise SystemExit("error: --llm api needs ANTHROPIC_API_KEY or GEMINI_API_KEY (for example in .env)")
+    if forced in available:
+        available.remove(forced)
+        available.insert(0, forced)
+    if not available:
+        raise SystemExit("error: --llm api needs ANTHROPIC_API_KEY or GEMINI_API_KEY (for example in .env)")
+    return available
+
+
+def api_provider(env=os.environ) -> str:
+    return api_providers(env)[0]
+
+
+def _provider(name: str):
+    if name == "gemini":
+        from .llm.gemini_api import GeminiLLM
+        return GeminiLLM()
+    from .llm.anthropic_api import AnthropicLLM
+    return AnthropicLLM()
 
 
 def make_llm(kind: str, run_dir: str):
     if kind == "api":
-        if api_provider() == "gemini":
-            from .llm.gemini_api import GeminiLLM
-            return GeminiLLM()
-        from .llm.anthropic_api import AnthropicLLM
-        return AnthropicLLM()
+        from .llm.fallback import FallbackLLM
+        return FallbackLLM([(name, _provider(name)) for name in api_providers()])
     from .llm.handoff import HandoffLLM
     return HandoffLLM(os.path.join(run_dir, "llm"))
 
