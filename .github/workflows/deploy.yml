@@ -1,0 +1,194 @@
+name: deploy
+
+# Build the runtime image for arm64, push it to ECR and register a new revision of the task
+# definition. There is no service to update: the task is started by a schedule, which uses the
+# latest active revision of the family.
+#   - called by ci.yml after the checks passed on main
+#   - started by hand (workflow_dispatch), optionally with one test run of the task
+# The AWS side is addressed by fixed names (contract with infra/): ECR repository
+# ai-engineering-brief, ECS cluster ai-brief, task family ai-brief, container brief, log group /ai-brief.
+
+on:
+  workflow_call:
+    inputs:
+      run_test:
+        description: Run the task once after the deployment ([AWS TEST] mail) and wait for exit code 0
+        type: boolean
+        default: false
+  workflow_dispatch:
+    inputs:
+      run_test:
+        description: Run the task once after the deployment ([AWS TEST] mail) and wait for exit code 0
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write   # GitHub OIDC token for aws-actions/configure-aws-credentials
+
+concurrency:
+  group: deploy-aws
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  ECR_REPOSITORY: ai-engineering-brief
+  ECS_CLUSTER: ai-brief
+  TASK_FAMILY: ai-brief
+  CONTAINER_NAME: brief
+  LOG_GROUP: /ai-brief
+  SLACK_CHANNEL: agent-ai-brief-deploy
+
+jobs:
+  not-configured:
+    # The AWS account side does not exist yet: skip cleanly instead of failing.
+    if: vars.AWS_DEPLOY_ROLE_ARN == ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Explain why nothing is deployed
+        run: |
+          echo "::notice title=Deployment skipped::The repository variable AWS_DEPLOY_ROLE_ARN is not set. Nothing was built, pushed or registered."
+          echo "### Deployment skipped" >> "$GITHUB_STEP_SUMMARY"
+          echo "The repository variable \`AWS_DEPLOY_ROLE_ARN\` is not set, so nothing was built, pushed or registered." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: Post the skip to Slack
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: .github/scripts/notify-slack.sh deploy-skipped
+
+  deploy:
+    if: vars.AWS_DEPLOY_ROLE_ARN != ''
+    # Standard x86 runner with QEMU + buildx for the arm64 image: this works on a private
+    # repository of a personal account within the included minutes. GitHub's arm64 runners
+    # are not relied on here because their availability for private repositories depends on the plan.
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Post the start to Slack
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        run: .github/scripts/notify-slack.sh deploying
+
+      - name: Assume the deploy role (GitHub OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push the runtime image (linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: runtime
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          tags: |
+            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+            ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Register a task definition revision with the new image
+        id: taskdef
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # The definition can hold secrets in its environment: it is never printed.
+          aws ecs describe-task-definition --task-definition "$TASK_FAMILY" --query taskDefinition > current.json
+          jq --arg image "$IMAGE" --arg name "$CONTAINER_NAME" '
+            (.containerDefinitions[] | select(.name == $name) | .image) = $image
+            | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities,
+                  .registeredAt, .registeredBy, .deregisteredAt)' current.json > new.json
+          if ! jq -e --arg image "$IMAGE" --arg name "$CONTAINER_NAME" \
+               'any(.containerDefinitions[]; .name == $name and .image == $image)' new.json > /dev/null; then
+            echo "::error::The task definition $TASK_FAMILY has no container named $CONTAINER_NAME."
+            exit 1
+          fi
+          arn="$(aws ecs register-task-definition --cli-input-json file://new.json \
+                 --query taskDefinition.taskDefinitionArn --output text)"
+          rm -f current.json new.json
+          echo "arn=$arn" >> "$GITHUB_OUTPUT"
+          echo "name=${arn##*/}" >> "$GITHUB_OUTPUT"
+          echo "Registered ${arn##*/} with image tag ${GITHUB_SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Test run of the task ([AWS TEST] mail), wait for exit code 0
+        id: testrun
+        if: inputs.run_test
+        env:
+          TASK_DEFINITION_ARN: ${{ steps.taskdef.outputs.arn }}
+          SUBNET_IDS: ${{ vars.AWS_SUBNET_IDS }}
+          SECURITY_GROUP_ID: ${{ vars.AWS_SECURITY_GROUP_ID }}
+          ASSIGN_PUBLIC_IP: ${{ vars.AWS_ASSIGN_PUBLIC_IP || 'ENABLED' }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SUBNET_IDS" ] || [ -z "$SECURITY_GROUP_ID" ]; then
+            echo "::error::Set the repository variables AWS_SUBNET_IDS (comma-separated) and AWS_SECURITY_GROUP_ID for the test run."
+            exit 1
+          fi
+          subnets="$(jq -Rc 'split(",") | map(gsub("\\s"; "")) | map(select(. != ""))' <<< "$SUBNET_IDS")"
+          network="$(jq -nc --argjson subnets "$subnets" --arg sg "$SECURITY_GROUP_ID" --arg ip "$ASSIGN_PUBLIC_IP" \
+            '{awsvpcConfiguration: {subnets: $subnets, securityGroups: [$sg], assignPublicIp: $ip}}')"
+          # A subject prefix marks a test run: the container ignores and does not write the "sent today" marker.
+          overrides="$(jq -nc --arg name "$CONTAINER_NAME" \
+            '{containerOverrides: [{name: $name, environment: [{name: "BRIEF_SUBJECT_PREFIX", value: "[AWS TEST] "}]}]}')"
+          started="$(aws ecs run-task --cluster "$ECS_CLUSTER" --task-definition "$TASK_DEFINITION_ARN" \
+            --launch-type FARGATE --count 1 --network-configuration "$network" --overrides "$overrides" \
+            --started-by "github-${GITHUB_RUN_ID}" --query '{task: tasks[0].taskArn, failures: failures}' --output json)"
+          task="$(jq -r '.task // empty' <<< "$started")"
+          if [ -z "$task" ]; then
+            echo "::error::The task could not be started: $(jq -c '.failures' <<< "$started")"
+            exit 1
+          fi
+          echo "Started $task"
+          status=UNKNOWN
+          for _ in $(seq 1 220); do   # up to 55 minutes; the container stops itself after 45 (BRIEF_MAX_SECONDS)
+            status="$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$task" --query 'tasks[0].lastStatus' --output text)"
+            [ "$status" = "STOPPED" ] && break
+            sleep 15
+          done
+          echo "--- last lines of the log group $LOG_GROUP ---"
+          aws logs tail "$LOG_GROUP" --since 90m --format short | tail -n 150 || echo "The log could not be read."
+          echo "--- end of the log ---"
+          if [ "$status" != "STOPPED" ]; then
+            echo "::error::The task did not stop within 55 minutes (last status $status). Stopping it."
+            aws ecs stop-task --cluster "$ECS_CLUSTER" --task "$task" --reason "deploy test run timed out" > /dev/null || true
+            exit 1
+          fi
+          result="$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$task" \
+            --query "tasks[0].{code: containers[?name=='${CONTAINER_NAME}'] | [0].exitCode, reason: stoppedReason}" --output json)"
+          code="$(jq -r '.code // "none"' <<< "$result")"
+          echo "Exit code: $code. Stopped reason: $(jq -r '.reason // "none"' <<< "$result")" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$code" != "0" ]; then
+            echo "::error::The test run ended with exit code $code."
+            exit 1
+          fi
+
+      - name: Post the result to Slack
+        if: always()
+        env:
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+          DEPLOY: ${{ job.status }}
+          IMAGE_TAG: ${{ steps.taskdef.outputs.arn && github.sha || '' }}
+          TASK_DEFINITION: ${{ steps.taskdef.outputs.name }}
+          RUN_TEST: ${{ inputs.run_test }}
+          TEST_RUN: ${{ steps.testrun.outcome }}
+        run: .github/scripts/notify-slack.sh deploy-result
