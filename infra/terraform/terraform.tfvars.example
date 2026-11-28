@@ -1,0 +1,32 @@
+# Copy to terraform.tfvars (ignored by git) and adjust. No secrets belong in this file:
+# API keys, the Slack token and the recipient address live in SSM Parameter Store.
+
+# Sender address; must be inside mail_from_domain.
+mail_from = "brief@lbapps.dev"
+# mail_from_domain = "lbapps.dev"
+
+# While the account is in the SES sandbox: the recipient address to verify (SES mails a
+# confirmation link to it). Leave unset once production access is granted.
+# sandbox_recipient_identity = "recipient@example.com"
+
+# Hosted zone of the mail domain, only if it is in Route 53 of this account.
+# route53_zone_id = "Z0000000000000000000"
+
+# false (default) = look up the existing GitHub OIDC provider; true = create it.
+# create_github_oidc_provider = true
+
+# Network: unset = default VPC and its public subnets.
+# vpc_id     = "vpc-00000000000000000"
+# subnet_ids = ["subnet-00000000000000000", "subnet-11111111111111111"]
+
+# image_tag      = "latest"
+# subject_prefix = ""
+
+# Kill a run after this many seconds (exit 124, raises the alarm). Unset = no hard limit.
+# task_hard_timeout_seconds = 1800
+
+# Exit codes that do not raise the failure alarm (3 = "already sent today").
+# ok_exit_codes = [0, 3]
+
+# Turn the daily 07:00 Europe/Berlin schedule on only after a successful manual run.
+# schedule_enabled = true
