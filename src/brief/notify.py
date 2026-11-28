@@ -71,11 +71,11 @@ def run_message(channel: str, report: dict, *, duration_s: float | None, s3_uri:
     tiers = ((report.get("validation") or {}).get("stats") or {}).get("tiers") or {}
     tier_text = ", ".join(f"{k} {v}" for k, v in sorted(tiers.items()) if v) or "no tier data"
     if status == "skipped":
-        icon, color, headline = ":fast_forward:", GREY, f"AI brief {day}: already sent, nothing delivered"
+        icon, color, headline = ":ci-skipped:", GREY, f"AI brief {day}: already sent, nothing delivered"
     elif status == "sent":
-        icon, color, headline = ":white_check_mark:", GREEN, f"AI brief {day} sent"
+        icon, color, headline = ":deploy-live:", GREEN, f"AI brief {day} sent"
     else:
-        icon, color, headline = ":white_check_mark:", GREEN, f"AI brief {day} finished ({status})"
+        icon, color, headline = ":ci-passed:", GREEN, f"AI brief {day} finished ({status})"
     lines = [
         f"*Delivery*  {escape(status)}" + (f" via {escape(delivery['transport'])}" if delivery.get("transport") else "")
         + (f" ({escape(delivery['reason'])})" if delivery.get("reason") else ""),
@@ -101,7 +101,7 @@ def failure_message(channel: str, *, day: str, stage: str, error: str, duration_
         f"*Duration*  {seconds(duration_s)}",
         f"*S3*  {('`' + escape(s3_uri) + '`') if s3_uri else 'not uploaded'}",
     ]
-    return message(channel, _kicker(subject_prefix), ":x:", f"AI brief {day} failed at {stage}", RED, lines)
+    return message(channel, _kicker(subject_prefix), ":deploy-failed:", f"AI brief {day} failed at {stage}", RED, lines)
 
 
 def _kicker(subject_prefix: str) -> str:

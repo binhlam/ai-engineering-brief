@@ -6,8 +6,9 @@
 #   deploying       the deployment to AWS has started
 #   deploy-result   the deployment succeeded, failed or was cancelled
 #   deploy-skipped  the AWS side is not configured (no AWS_DEPLOY_ROLE_ARN); nothing was deployed
-# Only standard Slack emoji are used: the workspace's custom emoji cannot be listed with the bot
-# token (emoji:read is not granted), so none is relied on.
+# Icons are the workspace's shared custom emoji for deployment channels, the same set the Portfolio
+# repository uses: :ci-running: :ci-passed: :ci-failed: :ci-skipped: :pr-merged: :deploy-live:
+# :deploy-failed: (only :rocket: is built in). Use this set in every deployment channel.
 # Usage: notify-slack.sh <stage>. Reads SLACK_BOT_TOKEN and SLACK_CHANNEL; without them it skips.
 # A Slack problem never fails the pipeline.
 set -u
@@ -39,12 +40,12 @@ if [ -n "$pr_number" ]; then label="PR #${pr_number}"; else label="${sha:0:7}"; 
 # One line per check, as in the checks list of a pull request.
 line() {
   case "$2" in
-    success) echo ":white_check_mark:  *$1*  passed" ;;
-    failure) echo ":x:  *$1*  failed" ;;
-    cancelled) echo ":white_circle:  *$1*  cancelled" ;;
-    skipped) echo ":white_circle:  *$1*  skipped" ;;
-    running) echo ":hourglass_flowing_sand:  *$1*  running" ;;
-    *) echo ":white_circle:  *$1*  waiting" ;;
+    success) echo ":ci-passed:  *$1*  passed" ;;
+    failure) echo ":ci-failed:  *$1*  failed" ;;
+    cancelled) echo ":ci-skipped:  *$1*  cancelled" ;;
+    skipped) echo ":ci-skipped:  *$1*  skipped" ;;
+    running) echo ":ci-running:  *$1*  running" ;;
+    *) echo ":ci-skipped:  *$1*  waiting" ;;
   esac
 }
 checks() {
@@ -56,10 +57,10 @@ case "$stage" in
   ci-started)
     lines="$(checks running running running running)"
     if [ "$event" = "pull_request" ]; then
-      icon=":hourglass_flowing_sand:"; color="$YELLOW"; headline="CI is running for ${label}"
+      icon=":ci-running:"; color="$YELLOW"; headline="CI is running for ${label}"
       sub="Nothing is deployed from a pull request."
     else
-      icon=":twisted_rightwards_arrows:"; color="$PURPLE"; headline="${label} merged into ${target}"
+      icon=":pr-merged:"; color="$PURPLE"; headline="${label} merged into ${target}"
       [ -z "$pr_number" ] && headline="${label} pushed to ${target}"
       sub="Checks run on ${target}. The deployment starts when they pass."
       lines="${lines}
@@ -76,17 +77,17 @@ $(line deploy waiting)"
       [ "$r" = "cancelled" ] && any_cancelled=true
     done
     if ! $checks_ok && ! $any_failed && $any_cancelled; then
-      icon=":white_circle:"; color="$GREY"; headline="CI run cancelled for ${label}"; sub="Usually replaced by a newer push; see the newer run."
+      icon=":ci-skipped:"; color="$GREY"; headline="CI run cancelled for ${label}"; sub="Usually replaced by a newer push; see the newer run."
     elif [ "$event" = "pull_request" ]; then
       if $checks_ok; then
-        icon=":white_check_mark:"; color="$GREEN"; headline="CI passed for ${label}"; sub="The pull request is ready to review and merge."
+        icon=":ci-passed:"; color="$GREEN"; headline="CI passed for ${label}"; sub="The pull request is ready to review and merge."
       else
-        icon=":x:"; color="$RED"; headline="CI failed for ${label}"; sub="Open the workflow run to see the failing check."
+        icon=":ci-failed:"; color="$RED"; headline="CI failed for ${label}"; sub="Open the workflow run to see the failing check."
       fi
     elif $checks_ok; then
-      icon=":white_check_mark:"; color="$GREEN"; headline="CI passed on ${target} for ${label}"; sub="The deployment job starts now."
+      icon=":ci-passed:"; color="$GREEN"; headline="CI passed on ${target} for ${label}"; sub="The deployment job starts now."
     else
-      icon=":x:"; color="$RED"; headline="Checks failed on ${target}, nothing was deployed"; sub="AWS still runs the previous image."
+      icon=":ci-failed:"; color="$RED"; headline="Checks failed on ${target}, nothing was deployed"; sub="AWS still runs the previous image."
     fi ;;
   deploying)
     icon=":rocket:"; color="$BLUE"; headline="Deploying ${label} to AWS"
@@ -101,16 +102,16 @@ $(line deploy waiting)"
     [ "${RUN_TEST:-false}" = "true" ] && lines="${lines}
 $(line "test run of the task ([AWS TEST] mail)" "${TEST_RUN:-}")"
     if [ "${DEPLOY:-}" = "success" ]; then
-      icon=":large_green_circle:"; color="$GREEN"; headline="${label} is deployed to AWS"
+      icon=":deploy-live:"; color="$GREEN"; headline="${label} is deployed to AWS"
       sub="The image is in ECR and a new task definition revision is registered."
     elif [ "${DEPLOY:-}" = "cancelled" ]; then
-      icon=":white_circle:"; color="$GREY"; headline="Deployment of ${label} was cancelled"; sub="Check which steps had already run."
+      icon=":ci-skipped:"; color="$GREY"; headline="Deployment of ${label} was cancelled"; sub="Check which steps had already run."
     else
-      icon=":red_circle:"; color="$RED"; headline="Deployment of ${label} failed"
+      icon=":deploy-failed:"; color="$RED"; headline="Deployment of ${label} failed"
       sub="The scheduled task keeps the last registered revision. Check the workflow run."
     fi ;;
   deploy-skipped)
-    icon=":white_circle:"; color="$GREY"; headline="Deployment of ${label} skipped: AWS is not configured"
+    icon=":ci-skipped:"; color="$GREY"; headline="Deployment of ${label} skipped: AWS is not configured"
     sub="The repository variable AWS_DEPLOY_ROLE_ARN is not set. Nothing was built or deployed."
     lines="$(line deploy skipped)" ;;
   *)
