@@ -124,10 +124,13 @@ links="<${commit_url}|${sha:0:7}> by ${GITHUB_ACTOR:-unknown} · <${run_url}|wor
 [ -n "$pr_url" ] && links="<${pr_url}|${label}> · ${links}"
 
 # Label line and headline as in the other report channels; the details sit behind a colour bar.
+# Buttons: "Open PR #N" when the event belongs to a pull request (on a phone it opens the GitHub
+# app) and "Open workflow run" always.
 payload="$(jq -n \
   --arg channel "$SLACK_CHANNEL" --arg text "$headline" --arg color "$color" \
   --arg kicker "AI BRIEF · $(printf '%s' "$branch" | tr '[:lower:]' '[:upper:]' | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')" \
   --arg headline "$icon  $headline" --arg sub "$sub" --arg lines "$lines" --arg what "$what" --arg links "$links" \
+  --arg pr_url "$pr_url" --arg pr_label "$label" --arg run_url "$run_url" \
   '{channel:$channel, text:$text, unfurl_links:false, unfurl_media:false,
     blocks: [
       {type:"context", elements:[{type:"mrkdwn", text:$kicker}]},
@@ -136,7 +139,12 @@ payload="$(jq -n \
       (if $what != "" then [{type:"section", text:{type:"mrkdwn", text:("*" + ($what | gsub("&";"&amp;") | gsub("<";"&lt;") | gsub(">";"&gt;")) + "*\n" + $sub)}}]
        else [{type:"section", text:{type:"mrkdwn", text:$sub}}] end)
       + [{type:"section", text:{type:"mrkdwn", text:$lines}},
-         {type:"context", elements:[{type:"mrkdwn", text:$links}]}])}]}')"
+         {type:"context", elements:[{type:"mrkdwn", text:$links}]},
+         {type:"actions", elements: (
+           (if $pr_url != "" then [{type:"button", action_id:"open_pr", url:$pr_url,
+              text:{type:"plain_text", text:("Open " + $pr_label), emoji:true}}] else [] end)
+           + [{type:"button", action_id:"open_run", url:$run_url,
+              text:{type:"plain_text", text:"Open workflow run", emoji:true}}])}])}]}')"
 
 if [ "${NOTIFY_DRY_RUN:-}" = "1" ]; then   # print the message instead of posting it (local check)
   printf '%s\n' "$payload"
