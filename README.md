@@ -27,8 +27,6 @@ working from my specifications.
   the model, and the AWS setup (a scheduled Fargate task instead of an always-on host).
 - **What I checked:** I reviewed the changes, kept the unit tests, the prompt-injection checks
   and the email rendering tests in CI, and verified the scheduled runs in AWS and Langfuse.
-- **Commit history:** commits carry my name without a `Co-Authored-By` line, but most changes
-  were produced with the agent.
 
 ## Ports and adapters
 
