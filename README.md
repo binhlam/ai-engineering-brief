@@ -17,6 +17,19 @@ feeds (RSS/Atom, sitemap, HN, arXiv) ──► date window ─► keyword score 
                       render (approved template) ─► validate (gate) ─► deliver (outbox | SMTP | SES)
 ```
 
+## How I built this
+
+I designed this project and reviewed it; most of the code was written by an AI coding agent
+working from my specifications.
+
+- **What I decided:** where rules end and a model is needed, the two bounded model steps and
+  their JSON contracts, the rule that URLs, dates and source tiers come from code rather than
+  the model, and the AWS setup (a scheduled Fargate task instead of an always-on host).
+- **What I checked:** I reviewed the changes, kept the unit tests, the prompt-injection checks
+  and the email rendering tests in CI, and verified the scheduled runs in AWS and Langfuse.
+- **Commit history:** commits carry my name without a `Co-Authored-By` line, but most changes
+  were produced with the agent.
+
 ## Ports and adapters
 
 | Port | Local (today) | Cloud (later) |
