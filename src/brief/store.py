@@ -87,8 +87,11 @@ class S3RunStore:
         return self.uri(key)
 
     def history(self, day: str) -> dict | None:
-        """The stories the brief of that day sent, or None when no brief went out. A day sent
-        before history files existed is rebuilt from the uploaded run whose report says sent."""
+        """The stories the brief of that day sent, or None when no brief went out. A day without a
+        history file is rebuilt from the uploaded run that sent the brief the marker records: the
+        run whose delivery message_id equals the marker's. A test run ([AWS TEST]) also reports
+        "sent" but writes no marker, so matching the id keeps it out. A marker without an id
+        (older runs) falls back to the newest sent run that is not a test run."""
         from . import history  # local import: history imports selection, which is pure
 
         rec = self._get_json(self.history_key(day))
@@ -99,10 +102,15 @@ class S3RunStore:
             return None
         listing = self.client.list_objects_v2(Bucket=self.bucket, Prefix=f"runs/{day}/", Delimiter="/")
         prefixes = sorted((p["Prefix"] for p in listing.get("CommonPrefixes", [])), reverse=True)
+        sent_id = marker.get("message_id")
         for prefix in prefixes:   # newest run first
-            report = self._get_json(prefix + "report.json") or {}
-            if (report.get("delivery") or {}).get("status") != "sent":
+            delivery = (self._get_json(prefix + "report.json") or {}).get("delivery") or {}
+            if delivery.get("status") != "sent":
                 continue
+            if sent_id and delivery.get("message_id") != sent_id:
+                continue   # another sent run of that day, e.g. a test run
+            if not sent_id and str(delivery.get("marker", "")).startswith("not written"):
+                continue   # a test run, when the marker cannot tell
             vlog, deep = self._get_json(prefix + "verification.json"), self._get_json(prefix + "deep.json")
             if vlog and deep:
                 return history.record(day, marker.get("at"), vlog, deep.get("items", {}))
