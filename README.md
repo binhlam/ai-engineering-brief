@@ -5,6 +5,11 @@ A daily email with the AI engineering news that matters for my work, built as a 
 A personal project by **Thai Binh Lam** · [Portfolio](https://portfolio.lbapps.dev/) ·
 [Full write-up: design, AWS setup, CI/CD and measurements](https://portfolio.lbapps.dev/projects/building-my-ai-engineering-brief-part-1-a-scheduled-ecs-fargate-task-with-two-bounded-model-steps)
 
+> [!NOTE]
+> This project was developed with an AI coding agent. The architecture, the pipeline design and the
+> rules that constrain the model were defined by the author, and all changes were reviewed and
+> approved by the author before merging.
+
 ![The delivered brief in Gmail with the headline and the top story](https://cdn.lbapps.dev/images/d14c1326560952d1617dd9ee964893f8fbfe63c7391a3dd25462f319653b57a1.png)
 
 ## Why I built it
@@ -48,9 +53,6 @@ explains the design decisions, the AWS architecture, the CI/CD pipeline, the Lan
 cost comparison. In this repository, `.env.example` lists the settings and `infra/README.md` covers
 the AWS setup. `bin/brief build`, `bin/brief test` and `bin/brief run --llm api --dry-run` run
 everything locally in the same container image as on AWS.
-
-I designed and reviewed the project; most of the code was written by an AI coding agent working from
-my specifications.
 
 ## License
 
