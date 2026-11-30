@@ -81,8 +81,33 @@ def link(url: str, label: str) -> str:
     return f'<a href="{html.escape(url, quote=True)}" style="color:{TEAL}">{html.escape(label)}</a>'
 
 
+def pick_top(answer: dict, accepted: list[dict], items: dict[str, dict], covered: list[dict]) -> tuple[int, dict]:
+    """Index (in `accepted`) of the top story and a log entry. The model ranks the most
+    significant new stories in `top_ranking`; code takes the first one that passed the checks and
+    does not look like a story an earlier brief already covered. Without a usable ranking the
+    model's first story stays on top, unless it looks covered."""
+    from .history import looks_covered  # local import: history imports selection
+
+    ranking = [r["id"] for r in answer.get("top_ranking") or []]
+    order = {a["id"]: n for n, a in enumerate(accepted)}
+    candidates = [i for i in ranking if i in order] + [a["id"] for a in accepted]
+    skipped = []
+    for sid in candidates:
+        if sid in skipped:
+            continue
+        item = items.get(sid) or {}
+        title = accepted[order[sid]]["title"]
+        if covered and (looks_covered(item.get("title", ""), covered) or looks_covered(title, covered)):
+            skipped.append(sid)
+            continue
+        return order[sid], {"id": sid, "title": title, "from_ranking": sid in ranking,
+                            "skipped_as_covered": skipped}
+    return 0, {"id": accepted[0]["id"] if accepted else None, "skipped_as_covered": skipped,
+               "warning": "every story looks covered; the first one stays on top"}
+
+
 def assemble(answer: dict, items: dict[str, dict], hiring_items: dict[str, dict], *,
-             run_date: Date, is_monday: bool) -> tuple[dict, dict]:
+             run_date: Date, is_monday: bool, covered: list[dict] | None = None) -> tuple[dict, dict]:
     log = {"accepted": [], "dropped_by_code": [], "rejected_by_model": answer.get("rejected", [])}
     stories, used = [], set()
     for s in answer["stories"]:
@@ -112,8 +137,14 @@ def assemble(answer: dict, items: dict[str, dict], hiring_items: dict[str, dict]
             "image_url": None,
             "fallback_label": (s.get("fallback_label") or item["source"]).strip()[:40],
         })
-        log["accepted"].append({"id": s["id"], "title": s["title"], "tier": tier, "source": item["source"],
-                                "original": original["url"] if original else None})
+        log["accepted"].append({"id": s["id"], "title": s["title"], "tag": stories[-1]["tag"], "tier": tier,
+                                "source": item["source"], "original": original["url"] if original else None})
+
+    if stories:   # the top story is a new story: move the chosen one to the front
+        top, log["top_story"] = pick_top(answer, log["accepted"], items, covered or [])
+        if top:
+            stories.insert(0, stories.pop(top))
+            log["accepted"].insert(0, log["accepted"].pop(top))
 
     brief = {
         "date": run_date.isoformat(),

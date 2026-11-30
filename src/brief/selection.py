@@ -157,8 +157,17 @@ def shortlist(items: list[Candidate], limit: int, data_quota: int = 8, community
     return sorted(top, key=lambda c: (-c.score, TIER_RANK.get(c.tier, 3), c.title))
 
 
+def already_sent(c: Candidate, sent: set[str]) -> bool:
+    """The item, or any coverage merged into it, was linked in an earlier brief."""
+    return canonical_url(c.url) in sent or any(canonical_url(o["url"]) in sent for o in c.corroborated_by)
+
+
 def build(items: list[Candidate], *, now: datetime, tiers: dict, scorer: Scorer,
-          story_days: int = 3, hiring_days: int = 7, limit: int = 80) -> dict:
+          story_days: float = 3, hiring_days: int = 7, limit: int = 80,
+          sent_urls: set[str] | frozenset = frozenset()) -> dict:
+    """`story_days` may be a fraction (the window starts at the last sent brief); sources with
+    their own `window_days` (papers, engineering blogs) keep it. `sent_urls` are the canonical
+    URLs earlier briefs linked: those stories are dropped and listed in `already_sent`."""
     stories, hiring = [], []
     for c in items:
         retier(c, tiers)
@@ -170,6 +179,9 @@ def build(items: list[Candidate], *, now: datetime, tiers: dict, scorer: Scorer,
                 continue
         if in_window(c, now, c.window_days or story_days) and scorer.relevant(c):
             stories.append(c)
-    stories = shortlist(merge_duplicates(stories), limit)
-    hiring = sorted(merge_duplicates(hiring), key=lambda c: -c.score)[:15]
-    return {"stories": stories, "hiring": hiring}
+    stories, hiring = merge_duplicates(stories), merge_duplicates(hiring)
+    dropped = [c for c in stories + hiring if already_sent(c, sent_urls)]
+    gone = {id(c) for c in dropped}
+    stories = shortlist([c for c in stories if id(c) not in gone], limit)
+    hiring = sorted((c for c in hiring if id(c) not in gone), key=lambda c: -c.score)[:15]
+    return {"stories": stories, "hiring": hiring, "already_sent": dropped}

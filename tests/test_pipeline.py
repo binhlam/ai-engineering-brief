@@ -50,6 +50,7 @@ class ScriptedLLM:
         stories = [{"id": i["id"], "tag": "CLAUDE", "title": i["title"], "summary": "Anthropic says things.",
                     "why": "It matters.", "fallback_label": "Claude", "use_official_source": False} for i in data["items"]]
         return LLMResult({"headline": "H", "subtitle": "S", "stories": stories, "rejected": [],
+                          "top_ranking": [{"id": stories[0]["id"], "reason": "r"}],
                           "hiring": {"items": [], "takeaway": ""}, "charts": [],
                           "tip": {"text": "Do this.", "id": stories[0]["id"]}, "rumours": ""}, {"adapter": "fake"})
 

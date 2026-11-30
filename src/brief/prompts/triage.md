@@ -16,6 +16,7 @@ g) How big tech and large enterprises apply AI in engineering and products.
 Rules:
 - Select 16 to 24 story items. Prefer Official sources; a Press item is fine when it reports something significant. Select Community items (Hacker News, practitioner blogs) only for a high-signal discussion or a concrete practical tip.
 - Prefer one item per underlying story; the input already merges obvious duplicates.
+- `recently_covered` lists the stories that briefs of the last days already sent (code has already removed the same URLs). Do not select an item that reports the same news again, for example a press rewrite of an announcement already covered. Select a follow-up only when its title or feed text shows a material new development (general availability after a beta, new benchmark results, new figures, a reversal) and say what is new in the reason.
 - Make sure the selection covers a practical tip/best practice and, when anything exists, data engineering or text-to-SQL.
 - Drop marketing fluff, webinars, event announcements, hiring ads, generic "AI will change everything" opinion pieces, and anything not about technology.
 - Separately, from the "hiring candidates" list, select up to 5 items that carry real data about how software engineers are hired in Germany (demand, skills, salaries, hiring volume, remote share, visa or language requirements). Select none if nothing qualifies.

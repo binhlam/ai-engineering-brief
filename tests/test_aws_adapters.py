@@ -49,6 +49,12 @@ class FakeS3:
             raise S3Error("NoSuchKey")
         return {"Body": io.BytesIO(self.objects[(Bucket, Key)])}
 
+    def list_objects_v2(self, Bucket, Prefix, Delimiter="/"):
+        self._check(Prefix)
+        subs = {Prefix + k[len(Prefix):].split(Delimiter)[0] + Delimiter
+                for (b, k) in self.objects if b == Bucket and k.startswith(Prefix) and Delimiter in k[len(Prefix):]}
+        return {"CommonPrefixes": [{"Prefix": p} for p in sorted(subs)]}
+
 
 # ---------------- SES ----------------
 

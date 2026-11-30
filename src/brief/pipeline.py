@@ -2,7 +2,8 @@
 file already exists, so a run can stop at a model hand-off and continue where it left off.
 
 runs/<date>/
-  candidates.json   collect: feeds -> date window -> scoring -> duplicates -> shortlist
+  candidates.json   collect: history -> feeds -> date window (since the last sent brief) -> scoring
+                    -> duplicates -> already sent dropped -> shortlist
   llm/              model requests/answers (hand-off adapter)
   triage.json       model: which shortlisted items to read in full
   deep.json         code: page text + mechanical checks for those items
@@ -15,6 +16,8 @@ runs/<date>/
 
 With a run store (S3, see store.py) the "sent today" marker is also kept there. A run with a
 subject prefix (BRIEF_SUBJECT_PREFIX) is a test run: it neither honours nor writes any marker.
+A sent brief also records its stories in runs/history/ (and S3 history/), see history.py; test
+runs read that history but never write it.
 """
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ from pathlib import Path
 from typing import Callable
 from zoneinfo import ZoneInfo
 
-from . import feeds, net, observe, pages, render_email, selection, thumbnail, validate_email
+from . import feeds, history, net, observe, pages, render_email, selection, thumbnail, validate_email
 from .assemble import assemble
 from .llm import LLM, LLMHandoffRequired, LLMRequest
 from .mail import Email, Mailer
@@ -116,12 +119,25 @@ def collect(cfg: Config) -> dict:
     for src, found, err in results:
         items += found
         report.append({"source": src["name"], "items": len(found), "error": err})
+    hist = history.load(cfg.run_dir, cfg.run_date, store=cfg.store)
+    hours = history.window_hours(cfg.now, hist)
     picked = selection.build(items, now=cfg.now, tiers=cfg.tiers, scorer=selection.Scorer(cfg.topics),
-                             story_days=STORY_DAYS, hiring_days=30 if cfg.is_monday else 7,
-                             limit=cfg.shortlist_size)
+                             story_days=hours / 24, hiring_days=30 if cfg.is_monday else 7,
+                             limit=cfg.shortlist_size, sent_urls=history.sent_urls(hist))
+    last = history.last_sent_at(hist)
     return {"collected": len(items), "sources": report,
+            "window": {"story_hours": round(hours, 1), "last_sent_at": last.isoformat() if last else None,
+                       "history_days": [b["day"] for b in hist["briefs"]], "history_errors": hist["errors"]},
+            "already_sent": [{"title": c.title, "url": c.url} for c in picked["already_sent"]],
+            "recently_covered": history.recently_covered(hist),
             "stories": [c.to_dict() for c in picked["stories"]],
             "hiring": [c.to_dict() for c in picked["hiring"]]}
+
+
+def story_days(cands: dict) -> float:
+    """The story window this run collected with (older run folders: the fixed default)."""
+    hours = (cands.get("window") or {}).get("story_hours")
+    return hours / 24 if hours else STORY_DAYS
 
 
 def _brief_line(c: dict) -> dict:
@@ -141,6 +157,7 @@ def _ask(cfg: Config, req: LLMRequest, trace: observe.RunTrace):
 
 def triage(cfg: Config, cands: dict, trace: observe.RunTrace | None = None) -> tuple[dict, dict]:
     user = json.dumps({"date": cfg.run_date.isoformat(), "is_monday": cfg.is_monday,
+                       "recently_covered": cands.get("recently_covered", []),
                        "story_candidates": [_brief_line(c) for c in cands["stories"]],
                        "hiring_candidates": [_brief_line(c) for c in cands["hiring"]]},
                       ensure_ascii=False, indent=1)
@@ -193,7 +210,7 @@ def deep_read(cfg: Config, cands: dict, choice: dict) -> dict:
     want_s = [stories[x["id"]] for x in choice["selected"] if x["id"] in stories]
     want_h = [hiring[x["id"]] for x in choice["hiring"] if x["id"] in hiring]
     with ThreadPoolExecutor(max_workers=8) as pool:
-        s_items = list(pool.map(lambda c: _read_one(cfg, c, c.get("window_days") or STORY_DAYS), want_s))
+        s_items = list(pool.map(lambda c: _read_one(cfg, c, c.get("window_days") or story_days(cands)), want_s))
         h_items = list(pool.map(lambda c: _read_one(cfg, c, 30 if cfg.is_monday else 7), want_h))
     return {"items": {i["id"]: i for i in s_items}, "hiring": {i["id"]: i for i in h_items},
             "unknown_ids": [x["id"] for x in choice["selected"] + choice["hiring"]
@@ -209,9 +226,11 @@ def _compose_line(i: dict) -> dict:
             "article_text": i["text"], "official_source": i.get("official_source")}
 
 
-def compose(cfg: Config, deep: dict, trace: observe.RunTrace | None = None) -> tuple[dict, dict]:
+def compose(cfg: Config, deep: dict, trace: observe.RunTrace | None = None,
+            covered: list[dict] | None = None) -> tuple[dict, dict]:
     usable = [i for i in deep["items"].values() if i["checks"]["page_ok"]]
     user = json.dumps({"date": cfg.run_date.isoformat(), "is_monday": cfg.is_monday,
+                       "recently_covered": covered or [],
                        "items": [_compose_line(i) for i in usable],
                        "hiring_items": [_compose_line(i) for i in deep["hiring"].values() if i["checks"]["page_ok"]]},
                       ensure_ascii=False, indent=1)
@@ -248,6 +267,22 @@ def sent_marker(cfg: Config) -> str:
     return os.path.join(os.path.dirname(cfg.run_dir.rstrip("/")), "sent", cfg.run_date.isoformat())
 
 
+def record_history(cfg: Config, sent_at: str) -> dict:
+    """Remember which stories went out, so later briefs skip them. Like the marker, a failure is
+    recorded and never raised: the email is already sent."""
+    out: dict = {}
+    try:
+        rec = history.record(cfg.run_date.isoformat(), sent_at, load_json(cfg.path("verification.json")),
+                             load_json(cfg.path("deep.json"))["items"])
+        out["stories"] = len(rec["stories"])
+        out["local"] = history.save_local(cfg.run_dir, rec)
+        if cfg.store is not None:
+            out["s3"] = cfg.store.put_history(rec)
+    except Exception as e:  # noqa: BLE001
+        out["error"] = f"{type(e).__name__}: {str(e)[:200]}"
+    return out
+
+
 def mark_sent(cfg: Config, info: dict) -> dict:
     """Write the marker that blocks a second delivery today: the local file and, with a run
     store, the S3 object. The mail is already out when this runs, so a store error is recorded
@@ -260,6 +295,7 @@ def mark_sent(cfg: Config, info: dict) -> dict:
             info["marker"] = cfg.store.mark_sent(cfg.run_date.isoformat(), info)
         except Exception as e:  # noqa: BLE001 - never turn a sent email into a failed run
             info["marker_error"] = f"{type(e).__name__}: {str(e)[:200]}"
+    info["history"] = record_history(cfg, info["at"])
     report_path = cfg.path("report.json")
     if os.path.exists(report_path):  # keep the run report in step with what actually happened
         report = load_json(report_path)
@@ -384,13 +420,15 @@ def run(cfg: Config) -> dict:
             "official_originals": sum(1 for i in d["items"].values() if i.get("official_source")),
             "unknown_ids": len(d["unknown_ids"])})
         progress["stage"] = "compose"
-        answer = llm_stage("compose", lambda: compose(cfg, deep, trace))
+        covered = cands.get("recently_covered", [])
+        answer = llm_stage("compose", lambda: compose(cfg, deep, trace, covered))
 
         progress["stage"] = "assemble"
         with trace.span("assemble") as sp:
             cached = os.path.exists(cfg.path("brief.json"))
             if not cached:
-                brief, vlog = assemble(answer, deep["items"], deep["hiring"], run_date=cfg.run_date, is_monday=cfg.is_monday)
+                brief, vlog = assemble(answer, deep["items"], deep["hiring"], run_date=cfg.run_date,
+                                       is_monday=cfg.is_monday, covered=covered)
                 vlog["thumbnails"] = add_thumbnails(cfg, brief)
                 save_json(cfg.path("verification.json"), vlog)
                 save_json(cfg.path("brief.json"), brief)

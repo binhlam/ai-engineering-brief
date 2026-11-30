@@ -5,7 +5,7 @@ model does only what needs judgment: choosing what is worth reading and writing 
 
 ```
 feeds (RSS/Atom, sitemap, HN, arXiv) ──► date window ─► keyword score ─► merge duplicates ─► shortlist (≤80)
-                                                                                                 │
+   window = since the last sent brief (24-72 h); URLs sent in the last 7 days dropped ─┘          │
                                                        model: TRIAGE (titles + feed text) ◄──────┘
                                                                  │ ~20 ids
             fetch pages ─► text, date, consent/paywall check, official original of press reports
@@ -15,7 +15,17 @@ feeds (RSS/Atom, sitemap, HN, arXiv) ──► date window ─► keyword score 
    code enforces rules (URLs/dates/tiers from code, press needs an official source) ─► thumbnails
                                                                  │
                       render (approved template) ─► validate (gate) ─► deliver (outbox | SMTP | SES)
+                                                                 │
+                                    history/<day>.json (local + S3): the stories that went out
 ```
+
+No repeats across days: every sent brief records its stories (canonical URLs, titles, which one
+led) in `history/<day>.json`, read back by key on the next runs, so no database is needed. Code
+drops a candidate whose URL, or the URL of coverage merged into it, was sent in the last 7 days.
+The same news under a new URL is a judgment call, so both model steps get `recently_covered`;
+compose ranks the 3 most significant new stories in `top_ranking`, and code puts the first one
+that passed its checks and does not look covered on top, so two briefs never lead with the same
+story.
 
 ## How I built this
 
