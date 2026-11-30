@@ -169,3 +169,25 @@ def test_a_store_error_while_reading_history_does_not_stop_the_run(tmp_path, now
     cfg.store = store.S3RunStore("bucket", client=FakeS3(fail={"history/": S3Error("AccessDenied")}))
     cands = pipeline.collect(cfg)
     assert len(cands["stories"]) == 10 and len(cands["window"]["history_errors"]) == 7
+
+
+def test_rebuild_takes_the_run_the_marker_names_not_a_later_test_run():
+    """30 Nov 2026: the real brief went out at 07:02, an [AWS TEST] run at 11:59 also reports
+    "sent". The rebuilt history must hold the 07:02 stories."""
+    s3 = FakeS3()
+    st = store.S3RunStore("bucket", client=s3)
+    runs = (("20261130T060242Z", {"status": "sent", "message_id": "real"}, "Real"),
+            ("20261130T115922Z", {"status": "sent", "message_id": "test",
+                                  "marker": "not written (test run: BRIEF_SUBJECT_PREFIX is set)"}, "Test"))
+    for stamp, delivery, title in runs:
+        p = f"runs/2026-11-30/{stamp}/"
+        s3.put_object("bucket", p + "report.json", json.dumps({"delivery": delivery}).encode())
+        s3.put_object("bucket", p + "verification.json", json.dumps(
+            {"accepted": [{"id": "a", "title": title, "original": None}]}).encode())
+        s3.put_object("bucket", p + "deep.json", json.dumps(
+            {"items": {"a": {"url": f"https://a.test/{title}", "title": title, "corroborated_by": []}}}).encode())
+    st.mark_sent("2026-11-30", {"status": "sent", "message_id": "real", "at": "2026-11-30T07:02:42+01:00"})
+    assert st.history("2026-11-30")["stories"][0]["headline"] == "Real"
+    # a marker without an id still skips the test run
+    st.mark_sent("2026-11-30", {"status": "sent", "at": "2026-11-30T07:02:42+01:00"})
+    assert st.history("2026-11-30")["stories"][0]["headline"] == "Real"
