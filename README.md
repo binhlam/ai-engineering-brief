@@ -2,130 +2,56 @@
 
 A daily email with the AI engineering news that matters for my work, built as a scheduled job on AWS.
 
-## The problem
+A personal project by **Thai Binh Lam** · [Portfolio](https://portfolio.lbapps.dev/) ·
+[Full write-up: design, AWS setup, CI/CD and measurements](https://portfolio.lbapps.dev/projects/building-my-ai-engineering-brief-part-1-a-scheduled-ecs-fargate-task-with-two-bounded-model-steps)
+
+![The delivered brief in Gmail with the headline and the top story](https://cdn.lbapps.dev/images/d14c1326560952d1617dd9ee964893f8fbfe63c7391a3dd25462f319653b57a1.png)
+
+## Why I built it
 
 I follow coding agents, new models, agent frameworks and data engineering. The useful news is spread
-over dozens of blogs, release pages and forums, and a single day produces a few thousand items. I
-wanted one short email each morning, but only with stories I can trust: each one must come from a
-real source, carry a real publication date, and make a claim that the linked article actually states.
+over dozens of blogs, release pages and forums, and reading them by hand takes too long. I wanted one
+short email each morning, but only with stories I can trust: each one must come from a real source,
+carry a real publication date, and make a claim that the linked article actually states.
 
-A language model alone is a poor fit for this. It can invent a link or a date, a sentence hidden in
-an article can steer it, and the cost of a run is hard to predict. Reading and filtering by hand
-takes too long.
+A language model alone is a poor fit for this, because it can invent a link or a date and a sentence
+hidden in an article can steer it. So code does everything a rule can decide, and a model is called
+only at two fixed steps where reading is required.
 
-## The solution
+## Main components
 
-Code does everything a rule can decide, and a model is used only where reading is required.
+![AWS architecture: EventBridge Scheduler starts an ECS Fargate task that uses Parameter Store, SES, S3, CloudWatch Logs, Slack and Langfuse](https://cdn.lbapps.dev/images/e04157dd83edb6a65bb2cd0c691ee8b02079f62f513f8ed45294480034d69572.png)
 
-- **Code** collects 38 sources (RSS/Atom feeds, a sitemap, Hacker News, arXiv), applies the date
-  window, scores items against keyword topics, merges duplicates, fetches the pages and checks them.
-- **The model** is called at two fixed steps. *Triage* picks the candidates worth reading in full.
-  *Compose* reads the article text, rejects weak stories with a reason, and writes the summaries.
-- **Code has the last word.** Both model answers must match a JSON schema with no field for a URL,
-  a date or a source tier; those always come from the checked candidate. Model text that contains a
-  link is dropped, and a press report needs an official original before it is accepted.
-
-A run therefore costs two model requests, and every mechanical rule is covered by unit tests.
-
-## Architecture
-
-```
-EventBridge Scheduler (07:00 Europe/Berlin)
-        │ RunTask
-        ▼
-ECS Fargate task, arm64, eu-central-1 ──► Gemini API (triage, compose)
-  public subnet, no inbound rule      ──► Amazon SES (DKIM-verified domain) ──► email
-        │                             ──► S3 (run folder, "sent today" marker, sent-story history)
-        │                             ──► Slack (run notice), Langfuse (trace)
-        ├── SSM Parameter Store: API keys and recipient (SecureString)
-        └── CloudWatch Logs; an EventBridge rule sends an SNS alert when the task fails
-```
-
-The job runs about two minutes a day, so it is a standalone Fargate task started by a schedule,
-not a service or an always-on instance. The task only needs outbound access, so it runs in a public
-subnet with a security group that allows no inbound traffic; a NAT gateway would cost more than the
-task itself. All infrastructure is described in Terraform under `infra/`.
-
-Inside the container, the pipeline talks to the outside world through ports, which keeps the core
-testable without AWS:
-
-| Port | Adapter on AWS | Adapter for local work |
+| Component | What it does | Where |
 |---|---|---|
-| `llm.LLM` | Gemini API with structured output (Claude when its key is set) | same |
-| `mail.Mailer` | `SesMailer` through the task role | `SmtpMailer` |
-| run store | `S3RunStore` | the local run folder |
-| notifier | `SlackNotifier` | none |
-| observer | Langfuse | none, unless the keys are set |
+| Collection and checks | Reads 38 sources (RSS/Atom, a sitemap, Hacker News, arXiv), applies the date window, scores, merges duplicates, drops stories an earlier brief already sent, then fetches and checks the pages | `src/brief/feeds.py`, `pages.py`, `history.py` |
+| Two model steps | *Triage* picks the candidates worth reading; *compose* reads the article text, rejects weak stories and writes the summaries. Both answers must match a JSON schema with no field for a URL, a date or a source tier | `src/brief/prompts/`, `src/brief/llm/` |
+| Code rules | URLs, dates and tiers always come from the checked candidate; model text with a link is dropped; a press report needs an official original | `src/brief/assemble.py` |
+| Email | Renders the email and refuses to send one that breaks the layout or content rules | `render_email.py`, `validate_email.py` |
+| AWS run | EventBridge Scheduler starts an ECS Fargate task (arm64) at 07:00 Europe/Berlin; SES sends the email, S3 keeps the run folder and the history, Slack and Langfuse record the run. All of it is Terraform | `infra/` |
+| CI/CD | Every pull request runs actionlint, unit tests with a 90% coverage gate, prompt injection checks and Playwright tests of the email layout; a merge to `main` builds the image and deploys through GitHub OIDC | `.github/workflows/` |
 
-## Implementation
+## Results
 
-```
-feeds ─► date window ─► keyword score ─► merge duplicates ─► drop already sent ─► shortlist (≤80)
-                                                                                        │
-                                           model: TRIAGE ◄──────────────────────────────┘
-                                                  │
-        fetch pages ─► text, date, consent and paywall check, official original
-                                                  │
-                                           model: COMPOSE ─► selection and writing
-                                                  │
-        code rules (URLs, dates, tiers from code) ─► thumbnails ─► render ─► validate ─► deliver
-```
+- The brief is sent every morning by the scheduled Fargate task; nothing runs between two briefs.
+- In the measured run described in the write-up, the task finished in 1 minute 54 seconds and sent
+  12 stories, after the model step and the code rules had rejected the rest of 25 pages read in full.
+- A run costs two model requests, about $0.31 at list prices for that run. The Fargate task itself is
+  estimated at well under one euro a month.
+- A model that obeys an instruction hidden in an article still cannot put a link into the email;
+  this is covered by a test with an injection fixture.
 
-- `src/brief/pipeline.py` runs the stages; each stage writes its result to the run folder, so a
-  failed run can continue from the stage that broke.
-- `src/brief/history.py` keeps a brief from repeating earlier ones. Every sent brief records its
-  stories (canonical URLs, titles, which one led) in `history/<day>.json`, which later runs read
-  back by key, so no database is needed. The date window starts at the last sent brief (24-72 h),
-  and code drops any candidate whose URL was sent in the last 7 days. The same news under a new
-  URL is a judgment call: both model steps see `recently_covered`, compose ranks the most
-  significant new stories in `top_ranking`, and code never puts a covered story on top.
-- `src/brief/prompts/` holds the two prompts and their JSON schemas.
-- `src/brief/config/` holds the sources, the keyword topics and the domain tiers (Official, Press,
-  Social) as data.
-- `render_email.py` and `validate_email.py` render the email and refuse to send one that breaks
-  the layout or content rules.
-- Python 3.11 on Amazon Linux 2023, the same base image locally and on AWS.
+## More detail
 
-## How it runs
+The [write-up on my portfolio](https://portfolio.lbapps.dev/projects/building-my-ai-engineering-brief-part-1-a-scheduled-ecs-fargate-task-with-two-bounded-model-steps)
+explains the design decisions, the AWS architecture, the CI/CD pipeline, the Langfuse traces and the
+cost comparison. In this repository, `.env.example` lists the settings and `infra/README.md` covers
+the AWS setup. `bin/brief build`, `bin/brief test` and `bin/brief run --llm api --dry-run` run
+everything locally in the same container image as on AWS.
 
-Every day at 07:00 Europe/Berlin the scheduler starts the task with
-`brief run --llm api --mail ses`:
+I designed and reviewed the project; most of the code was written by an AI coding agent working from
+my specifications.
 
-1. The task reads its keys from Parameter Store and checks `s3://<bucket>/sent/<date>`. If today's
-   brief was already sent, it stops with exit code 3, so a retry never sends a second email.
-2. The pipeline collects, triages, reads and composes, then renders and validates the email.
-3. SES sends the email, the sent marker and the story history are written, and the whole run
-   folder is copied to S3.
-4. Slack gets one message with the stories per tier, tokens and duration; Langfuse gets one trace
-   with a span per stage and a generation per model call.
+## License
 
-A run is stopped after 45 minutes. A failed run still copies its folder to S3, posts the failing
-stage to Slack and triggers the failure alert. Exit codes: 0 done, 1 failed, 3 already sent,
-11 the model API failed.
-
-**CI/CD.** Every pull request runs actionlint, the unit tests with a 90% coverage gate, the prompt
-injection checks and Playwright tests of the email layout. A merge to `main` repeats them, then
-assumes an AWS role through GitHub OIDC (no stored AWS keys), builds the arm64 image, pushes it to
-ECR and registers a new task definition revision. The next scheduled run uses it; rolling back means
-reverting the pull request.
-
-**Running it locally.** `bin/brief` runs everything in the same container image:
-
-```bash
-bin/brief build                                              # build the runtime and test images
-bin/brief test                                               # unit tests with coverage
-bin/brief run --llm api --dry-run                            # build and validate, send nothing
-GEMINI_API_KEY=... bin/brief --to you@example.com run --llm api --mail smtp
-```
-
-The main settings are environment variables: `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`, `BRIEF_TO`,
-`BRIEF_MAIL_FROM`, `BRIEF_SMTP_*` for SMTP, `BRIEF_S3_BUCKET` for the S3 run store,
-`SLACK_BOT_TOKEN` with `BRIEF_SLACK_CHANNEL`, and `LANGFUSE_PUBLIC_KEY` with `LANGFUSE_SECRET_KEY`.
-Setting `BRIEF_SUBJECT_PREFIX` marks a test run: it ignores and never writes the sent marker.
-`.env.example` lists them all, and `infra/README.md` covers the AWS setup.
-
-## How I built this
-
-I designed the project and reviewed it; most of the code was written by an AI coding agent working
-from my specifications. I decided where rules end and the model starts, the two bounded model steps
-and their contracts, and the AWS setup, and I verified the scheduled runs in AWS and Langfuse.
+[MIT](LICENSE)
