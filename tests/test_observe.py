@@ -549,6 +549,7 @@ def test_cli_run_survives_a_client_that_only_raises(wired, monkeypatch):  # noqa
 
 
 def test_cli_wires_the_observer_from_the_environment(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "make_llm", lambda: "fake-llm")   # wiring only; `run` needs no model key here
     client = FakeLangfuse()
     monkeypatch.setattr(observe, "_langfuse_client", lambda **kw: client)
     monkeypatch.setattr(observe.from_env, "__kwdefaults__", {**observe.from_env.__kwdefaults__,

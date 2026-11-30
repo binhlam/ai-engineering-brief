@@ -303,6 +303,7 @@ def test_time_limit_is_cleared_when_the_block_finishes():
 
 
 def test_build_config_reads_prefix_store_and_ses_from_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "make_llm", lambda: "fake-llm")   # wiring only; `run` needs no model key here
     import boto3
     monkeypatch.setattr(boto3, "client", lambda service, **kw: (service, kw.get("region_name")))
     for k, v in {"BRIEF_SUBJECT_PREFIX": "[AWS TEST] ", "BRIEF_S3_BUCKET": "bucket", "BRIEF_MAIL_FROM": "f@example.com",
@@ -319,6 +320,7 @@ def test_build_config_reads_prefix_store_and_ses_from_env(tmp_path, monkeypatch)
 
 
 def test_local_defaults_have_no_store_no_prefix_no_notifier(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "make_llm", lambda: "fake-llm")   # wiring only; `run` needs no model key here
     for name in ("BRIEF_SUBJECT_PREFIX", "BRIEF_S3_BUCKET", "SLACK_BOT_TOKEN", "BRIEF_SLACK_CHANNEL", "BRIEF_MAX_SECONDS"):
         monkeypatch.delenv(name, raising=False)
     captured = {}
