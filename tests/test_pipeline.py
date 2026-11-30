@@ -6,9 +6,8 @@ import pytest
 
 from brief import cli, pipeline
 from brief.llm import LLMResult
-from brief.mail.outbox import OutboxMailer
 
-from .conftest import FakeWeb, article_html
+from .conftest import CaptureMailer, FakeWeb, article_html
 
 N = 10
 FEED = "https://feed.test/rss"
@@ -61,7 +60,7 @@ def no_thumb(url):
 def make_cfg(tmp_path, now, llm, mailer=None, dry_run=False):
     run_dir = str(tmp_path / "runs" / now.date().isoformat())
     return pipeline.Config(run_dir=run_dir, to="me@example.com", now=now, llm=llm,
-                           mailer=mailer or OutboxMailer(os.path.join(run_dir, "outbox")), dry_run=dry_run,
+                           mailer=mailer or CaptureMailer(), dry_run=dry_run,
                            fetch=build_web(now), find_thumbnail=no_thumb, sources=SOURCES, shortlist_size=20)
 
 
@@ -74,8 +73,8 @@ def test_full_run_builds_validates_and_delivers(tmp_path, now):
     assert report["accepted"] == N and report["validation"]["stats"]["tiers"]["Official"] == N
     assert report["sources_failed"] == [{"source": "Broken", "items": 0, "error": report["sources_failed"][0]["error"]}]
     assert report["delivery"]["status"] == "ready"
-    payload = json.load(open(os.path.join(cfg.run_dir, "outbox", "email.json")))
-    assert payload["subject"] == "Daily AI Engineering News Brief - 2026-11-27" and payload["to"] == ["me@example.com"]
+    email = cfg.mailer.emails[-1]
+    assert email.subject == "Daily AI Engineering News Brief - 2026-11-27" and email.to == "me@example.com"
     for f in ("candidates.json", "deep.json", "brief.json", "verification.json", "validation.json",
               "out/brief.html", "preview/brief.html", "report.json"):
         assert os.path.exists(os.path.join(cfg.run_dir, f)), f
@@ -93,7 +92,7 @@ def test_stages_are_cached_and_delivery_happens_once(tmp_path, now):
 def test_dry_run_does_not_deliver(tmp_path, now):
     cfg = make_cfg(tmp_path, now, ScriptedLLM(), dry_run=True)
     assert pipeline.run(cfg)["delivery"] == {"status": "dry-run"}
-    assert not os.path.exists(os.path.join(cfg.run_dir, "outbox"))
+    assert cfg.mailer.emails == []
 
 
 def test_validation_failure_blocks_delivery(tmp_path, now):
@@ -136,13 +135,14 @@ def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
     home = str(tmp_path / "runs")
 
     monkeypatch.setattr(cli, "make_llm", lambda: None)
+    monkeypatch.setattr(cli, "make_mailer", lambda kind: None)   # exit codes only; nothing is sent
     monkeypatch.setattr(pipeline, "run", lambda cfg: {"delivery": {"status": "blocked"}})
-    assert cli.main(["--home", home, "--to", "a@b.c", "run"]) == cli.EXIT_FAILED
+    assert cli.main(["--home", home, "--to", "a@b.c", "run", "--mail", "smtp"]) == cli.EXIT_FAILED
     monkeypatch.setattr(pipeline, "run", lambda cfg: {"delivery": {"status": "skipped"}})
-    assert cli.main(["--home", home, "--to", "a@b.c", "run"]) == cli.EXIT_SENT
+    assert cli.main(["--home", home, "--to", "a@b.c", "run", "--mail", "smtp"]) == cli.EXIT_SENT
     monkeypatch.setattr(pipeline, "run", lambda cfg: {"delivery": {"status": "ready"}})
-    assert cli.main(["--home", home, "--to", "a@b.c", "run"]) == cli.EXIT_OK
-    assert cli.main(["--home", home, "run"]) == cli.EXIT_FAILED  # no recipient and not a dry run
+    assert cli.main(["--home", home, "--to", "a@b.c", "run", "--mail", "smtp"]) == cli.EXIT_OK
+    assert cli.main(["--home", home, "run", "--mail", "smtp"]) == cli.EXIT_FAILED  # no recipient and not a dry run
 
     capsys.readouterr()
     assert cli.main(["--home", home, "status"]) == cli.EXIT_OK
@@ -183,7 +183,7 @@ def test_press_item_linked_to_official_original_and_thumbnails(tmp_path, now):
 
     run_dir = str(tmp_path / "runs" / now.date().isoformat())
     cfg = pipeline.Config(run_dir=run_dir, to="me@example.com", now=now, llm=ConfirmOriginal(),
-                          mailer=OutboxMailer(os.path.join(run_dir, "outbox")), fetch=web,
+                          mailer=CaptureMailer(), fetch=web,
                           find_thumbnail=thumb_find, download_thumbnail=thumb_download,
                           sources=sources, shortlist_size=20)
     report = pipeline.run(cfg)
@@ -192,7 +192,7 @@ def test_press_item_linked_to_official_original_and_thumbnails(tmp_path, now):
     press = [s for s in brief["stories"] if "databricks.com" in s["url"]]
     assert press and press[0]["tier"] == "Official" and press[0]["source_name"] == "databricks.com"
     assert report["thumbnails"] == len(brief["stories"])
-    assert len(json.load(open(os.path.join(run_dir, "outbox", "email.json")))["attachments"]) == len(brief["stories"])
+    assert len(cfg.mailer.emails[-1].attachments) == len(brief["stories"])
 
 
 def test_unreachable_article_is_not_usable(tmp_path, now):

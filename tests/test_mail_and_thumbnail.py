@@ -5,7 +5,6 @@ from PIL import Image
 
 from brief import thumbnail
 from brief.mail import Email
-from brief.mail.outbox import OutboxMailer, outbox_payload
 from brief.mail.smtp import SmtpMailer, build_message
 
 
@@ -18,17 +17,6 @@ def email_with(tmp_path):
     f = jpeg(tmp_path / "t.jpg")
     return Email(to="me@example.com", subject="S", html='<img src="cid:att0">', text="plain",
                  attachments=[{"cid": "att0", "file": f, "sha256": "abc", "filename": "thumb-00.jpg", "mimeType": "image/jpeg"}])
-
-
-def test_outbox_payload_shape(tmp_path):
-    p = outbox_payload(email_with(tmp_path))
-    assert p["to"] == ["me@example.com"] and p["htmlBody"].startswith("<img") and p["body"] == "plain"
-    assert p["attachments"][0]["content"].startswith("sha256:abc:") and p["attachments"][0]["inline"] is True
-
-
-def test_outbox_mailer_writes_file(tmp_path):
-    res = OutboxMailer(str(tmp_path / "outbox")).deliver(email_with(tmp_path))
-    assert res["status"] == "ready" and json.load(open(res["path"]))["subject"] == "S"
 
 
 def test_smtp_message_has_inline_cid_image(tmp_path):

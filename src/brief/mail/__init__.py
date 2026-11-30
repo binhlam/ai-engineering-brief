@@ -1,6 +1,5 @@
 """The delivery port. The pipeline builds one Email and hands it to a Mailer:
 
-- OutboxMailer (local): writes the finished email to outbox/email.json instead of sending it.
 - SmtpMailer: sends a multipart/related MIME mail with inline cid images (Gmail SMTP with an
   app password, or Amazon SES SMTP).
 - SesMailer: sends the same MIME mail through the Amazon SES API with the task role."""

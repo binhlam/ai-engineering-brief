@@ -188,7 +188,7 @@ def test_full_run_is_one_trace_with_stage_spans_generations_and_scores(tmp_path,
         "stories_accepted": N, "dropped_by_code": 0, "dropped_reasons": {}, "rejected_by_model": 0, "thumbnails": 0}
     assert root.child("render-validate").state["output"] == {
         "validation_ok": True, "errors": [], "warnings": len(report["validation"]["warnings"])}
-    assert root.child("deliver").state["output"] == {"status": "ready", "transport": "outbox"}
+    assert root.child("deliver").state["output"] == {"status": "ready", "transport": "capture"}
 
     triage = root.child("triage").state
     assert triage["model"] == "gemini-test"

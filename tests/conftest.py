@@ -46,6 +46,17 @@ class FakeWeb:
         return net.Response(status, final, ctype, body)
 
 
+class CaptureMailer:
+    """Stands in for SMTP/SES in tests: keeps the emails instead of sending them."""
+
+    def __init__(self):
+        self.emails = []
+
+    def deliver(self, email):
+        self.emails.append(email)
+        return {"transport": "capture", "status": "ready"}
+
+
 @pytest.fixture
 def web():
     return FakeWeb()

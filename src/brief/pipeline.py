@@ -333,7 +333,7 @@ STAGES = {
     "triage": ["triage.json"],
     "deep": ["deep.json"],
     "compose": ["compose.json"],
-    "assemble": ["brief.json", "verification.json", "validation.json", "thumbs", "out", "preview", "outbox"],
+    "assemble": ["brief.json", "verification.json", "validation.json", "thumbs", "out", "preview"],
 }
 
 

@@ -1,6 +1,6 @@
 """Command line.
 
-  brief run       [--mail outbox|smtp|ses] [--dry-run] [--fresh]
+  brief run       [--mail smtp|ses] [--dry-run] [--fresh]
   brief status
   brief reset --from collect|triage|deep|compose|assemble   (redo a stage and everything after it)
 
@@ -113,15 +113,15 @@ def make_llm():
     return FallbackLLM([(name, _provider(name)) for name in api_providers()])
 
 
-def make_mailer(kind: str, run_dir: str):
+def make_mailer(kind: str | None):
+    """SMTP or SES; None for a dry run, which builds and validates but sends nothing."""
     if kind == "smtp":
         from .mail.smtp import SmtpMailer
         return SmtpMailer()
     if kind == "ses":
         from .mail.ses import SesMailer
         return SesMailer()
-    from .mail.outbox import OutboxMailer
-    return OutboxMailer(os.path.join(run_dir, "outbox"))
+    return None
 
 
 def build_config(args) -> pipeline.Config:
@@ -131,7 +131,7 @@ def build_config(args) -> pipeline.Config:
         shutil.rmtree(run_dir)
     return pipeline.Config(run_dir=run_dir, to=args.to or "", now=now,
                            llm=make_llm() if getattr(args, "cmd", "") == "run" else None,
-                           mailer=make_mailer(getattr(args, "mail", "outbox"), run_dir),
+                           mailer=make_mailer(getattr(args, "mail", None)),
                            dry_run=getattr(args, "dry_run", False),
                            subject_prefix=os.environ.get("BRIEF_SUBJECT_PREFIX", ""),
                            store=make_store())
@@ -157,6 +157,9 @@ def make_observer() -> observe.Observer:
 def cmd_run(args) -> int:
     if not args.to and not args.dry_run:
         print("error: --to or BRIEF_TO is required unless --dry-run", file=sys.stderr)
+        return EXIT_FAILED
+    if not args.mail and not args.dry_run:
+        print("error: --mail smtp|ses (or BRIEF_MAIL) is required unless --dry-run", file=sys.stderr)
         return EXIT_FAILED
     started = time.monotonic()
     out = {"report": None, "failure": None}
@@ -302,7 +305,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--llm", choices=["api"], default="api", help="kept for existing commands; the model API is the only mode")
-    r.add_argument("--mail", choices=["outbox", "smtp", "ses"], default=os.environ.get("BRIEF_MAIL", "outbox"))
+    r.add_argument("--mail", choices=["smtp", "ses"], default=os.environ.get("BRIEF_MAIL") or None)
     r.add_argument("--dry-run", action="store_true", help="build and validate, do not deliver")
     r.add_argument("--fresh", action="store_true", help="delete today's run folder first")
     r.set_defaults(fn=cmd_run)

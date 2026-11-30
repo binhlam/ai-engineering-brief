@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the brief CLI inside the Amazon Linux 2023 container, never on the host Python.
 # The run folder is mounted at the same absolute path inside the container, so every path the
-# pipeline prints (run folder, outbox attachments) is valid on the host as well.
+# pipeline prints (run folder, preview, thumbnails) is valid on the host as well.
 #   bin/brief [brief args...]     e.g. bin/brief --to me@example.com run
 #   bin/brief test                run the unit tests in the container
 #   bin/brief ui-test             render the email in Chromium at phone/tablet/desktop widths;

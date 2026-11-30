@@ -52,8 +52,7 @@ def test_subject_prefix_is_prepended(tmp_path, now):
     cfg = make_cfg(tmp_path, now, ScriptedLLM())
     cfg.subject_prefix = "[AWS TEST] "
     pipeline.run(cfg)
-    payload = json.load(open(os.path.join(cfg.run_dir, "outbox", "email.json")))
-    assert payload["subject"] == "[AWS TEST] Daily AI Engineering News Brief - 2026-11-27"
+    assert cfg.mailer.emails[-1].subject == "[AWS TEST] Daily AI Engineering News Brief - 2026-11-27"
 
 
 def test_sent_run_writes_local_and_s3_marker(tmp_path, now):
@@ -138,7 +137,7 @@ def wired(tmp_path, now, monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
     def run(*extra):
-        return cli.main(["--home", str(tmp_path / "runs"), "--to", "me@example.com", "run", "--llm", "api", *extra])
+        return cli.main(["--home", str(tmp_path / "runs"), "--to", "me@example.com", "run", "--llm", "api", "--mail", "ses", *extra])   # as on AWS
 
     return run, s3, notifier, state
 
@@ -278,7 +277,7 @@ def test_upload_without_a_run_folder_and_setup_failure_notice(tmp_path, now, mon
         raise SystemExit("error: --llm api needs ANTHROPIC_API_KEY or GEMINI_API_KEY")
     monkeypatch.setattr(cli, "build_config", no_key)
     with pytest.raises(SystemExit):
-        cli.main(["--home", str(tmp_path / "runs"), "--to", "a@b.c", "run", "--llm", "api"])
+        cli.main(["--home", str(tmp_path / "runs"), "--to", "a@b.c", "run", "--llm", "api", "--mail", "ses"])
     assert "failed at setup" in notifier.sent[0]["text"] and "needs ANTHROPIC_API_KEY" in body(notifier.sent[0])
 
 
@@ -329,3 +328,9 @@ def test_local_defaults_have_no_store_no_prefix_no_notifier(tmp_path, monkeypatc
     cfg = captured["cfg"]
     assert cfg.store is None and cfg.subject_prefix == "" and not cfg.test_run
     assert cli.make_notifier() is None and cli.max_seconds() == 0
+
+
+def test_a_real_run_needs_a_mail_transport(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("BRIEF_MAIL", raising=False)
+    assert cli.main(["--home", str(tmp_path / "runs"), "--to", "me@example.com", "run"]) == cli.EXIT_FAILED
+    assert "--mail smtp|ses" in capsys.readouterr().err
