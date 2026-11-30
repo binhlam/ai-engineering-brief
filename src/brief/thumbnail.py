@@ -8,9 +8,9 @@ Output: one JSON line per URL, in the order given:
    "file": <local 640x336 JPEG>, "sha256": <hex>, "bytes": <size>}   # file/sha256 only with --download
 
 --download saves each usable image as <dir>/thumb-NN.jpg (NN = position of the URL),
-center-cropped to 640x336 JPEG with Pillow. The Gmail connector removes every
-<img> that points to an external URL, so the email must attach these files inline
-and reference them as cid:attN (see SKILL.md step 7).
+center-cropped to 640x336 JPEG with Pillow. Mail clients often block an
+<img> that points to an external URL, so the email attaches these files inline
+and references them as cid:attN.
 
 status "ok"         image found and it answered 200 with an image/* type (not SVG)
 status "unverified" image found in the page meta tags but the check could not reach it;

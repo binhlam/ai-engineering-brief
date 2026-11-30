@@ -1,12 +1,12 @@
 """The model port. The pipeline only calls `LLM.complete_json`; which model runs it and how is
 the adapter's business:
 
-- HandoffLLM: writes the request to a file and stops; a Claude Code session (the local
-  scheduled task, on the subscription) answers it and the pipeline is re-run.
-- AnthropicLLM: calls the Claude API directly (needs ANTHROPIC_API_KEY).
+- GeminiLLM: calls the Gemini API (needs GEMINI_API_KEY).
+- AnthropicLLM: calls the Claude API (needs ANTHROPIC_API_KEY).
+- FallbackLLM: tries the configured providers in order.
 
-Both receive the same system prompt, user content and JSON schema, and both validate the
-answer against the schema, so switching adapters changes nothing else in the pipeline."""
+All receive the same system prompt, user content and JSON schema, and all validate the
+answer against the schema, so switching providers changes nothing else in the pipeline."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -32,15 +32,6 @@ class LLMResult:
 
 class LLM(Protocol):
     def complete_json(self, req: LLMRequest) -> LLMResult: ...
-
-
-class LLMHandoffRequired(Exception):
-    """Raised by HandoffLLM when the answer is not there yet."""
-
-    def __init__(self, request_path: str, response_path: str):
-        super().__init__(f"LLM answer needed: read {request_path}, write {response_path}")
-        self.request_path = request_path
-        self.response_path = response_path
 
 
 class LLMOutputInvalid(Exception):

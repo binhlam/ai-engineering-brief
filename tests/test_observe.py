@@ -13,7 +13,6 @@ from brief import cli, notify, observe, pipeline
 from brief.llm import LLMOutputInvalid, LLMRequest, LLMResult
 from brief.llm.anthropic_api import AnthropicLLM
 from brief.llm.gemini_api import GeminiLLM
-from brief.llm.handoff import HandoffLLM
 from brief.prompts import schemas
 
 from .test_cloud_run import DAY, body, wired  # noqa: F401 - `wired` is a fixture
@@ -323,32 +322,6 @@ def test_adapters_report_what_the_mapping_needs():
     assert observe.usage_details(usage) == {"input": 1200, "output": 300, "cache_read_input_tokens": 40}
 
 
-# ---------------- hand-off adapter ----------------
-
-def test_handoff_is_a_marked_span_not_a_generation(tmp_path, now):
-    cfg, client = traced_cfg(tmp_path, now, llm=HandoffLLM(str(tmp_path / "runs" / now.date().isoformat() / "llm")))
-    scripted = ScriptedLLM()
-    for task in ("triage", "compose"):
-        with pytest.raises(pipeline.LLMHandoffRequired) as e:
-            pipeline.run(cfg)
-        root = client.roots[-1]
-        stop = root.child(task)
-        assert stop.kwargs["as_type"] == "span" and stop.kwargs["metadata"]["adapter"] == "handoff"
-        assert "hand-off" in stop.state["status_message"] and "level" not in stop.state and stop.ended == 1
-        assert root.state["output"]["status"] == "handoff" and "level" not in root.state and root.ended == 1
-        assert pipeline.load_json(cfg.path("report.json"))["trace"]["id"] == TRACE_ID
-        req = json.load(open(e.value.request_path.replace(".md", ".json")))
-        answer = scripted.complete_json(type("R", (), {"task": task, "user": req["user"]})).data
-        with open(e.value.response_path, "w") as f:
-            json.dump(answer, f)
-    assert pipeline.run(cfg)["validation"]["ok"]
-    final = client.roots[-1]
-    assert not [c for c in final.children if c.kwargs["as_type"] == "generation"]
-    answered = final.child("compose").state
-    assert answered["metadata"] == {"adapter": "handoff", "prompt_version": pipeline.prompts.load("compose")[2]}
-    assert "model" not in answered and "usage_details" not in answered and answered["output"]["headline"] == "H"
-
-
 # ---------------- SDK failures never fail a run ----------------
 
 class Exploding:
@@ -548,7 +521,7 @@ def test_cli_flushes_on_the_time_limit(traced, monkeypatch):
     assert "Langfuse trace" in body(notifier.sent[0])
 
 
-def test_cli_flushes_on_a_code_bug_a_handoff_and_a_setup_failure(traced, monkeypatch):
+def test_cli_flushes_on_a_code_bug_and_a_setup_failure(traced, monkeypatch):
     run, _, _, state, client = traced
 
     class Bug(ScriptedLLM):
@@ -560,18 +533,12 @@ def test_cli_flushes_on_a_code_bug_a_handoff_and_a_setup_failure(traced, monkeyp
         run()
     assert client.shutdowns == 1
 
-    def handoff(cfg):
-        raise pipeline.LLMHandoffRequired("req.md", "resp.json")
-    monkeypatch.setattr(pipeline, "run", handoff)
-    assert run() == cli.EXIT_LLM
-    assert client.shutdowns == 2
-
     def no_key(args):
         raise SystemExit("error: --llm api needs a key")
     monkeypatch.setattr(cli, "build_config", no_key)
     with pytest.raises(SystemExit):
         run()
-    assert client.shutdowns == 3
+    assert client.shutdowns == 2
 
 
 def test_cli_run_survives_a_client_that_only_raises(wired, monkeypatch):  # noqa: F811

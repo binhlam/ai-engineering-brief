@@ -1,10 +1,9 @@
 """The daily run. Every stage writes its result into the run folder and is skipped when that
-file already exists, so a run can stop at a model hand-off and continue where it left off.
+file already exists, so a run that stopped can continue where it left off.
 
 runs/<date>/
   candidates.json   collect: history -> feeds -> date window (since the last sent brief) -> scoring
                     -> duplicates -> already sent dropped -> shortlist
-  llm/              model requests/answers (hand-off adapter)
   triage.json       model: which shortlisted items to read in full
   deep.json         code: page text + mechanical checks for those items
   compose.json      model: verified selection + written content
@@ -34,7 +33,7 @@ from zoneinfo import ZoneInfo
 
 from . import feeds, history, net, observe, pages, render_email, selection, thumbnail, validate_email
 from .assemble import assemble
-from .llm import LLM, LLMHandoffRequired, LLMRequest
+from .llm import LLM, LLMRequest
 from .mail import Email, Mailer
 from .models import Candidate
 from . import prompts
@@ -148,8 +147,8 @@ def _brief_line(c: dict) -> dict:
 
 
 def _ask(cfg: Config, req: LLMRequest, trace: observe.RunTrace):
-    """One model step, observed: a generation for an API call, a marked span for a hand-off."""
-    with trace.model_call(req, handoff=getattr(cfg.llm, "adapter", "") == "handoff") as call:
+    """One model step, observed as a generation."""
+    with trace.model_call(req) as call:
         res = cfg.llm.complete_json(req)
         call.record(res)
     return res
@@ -329,13 +328,11 @@ def deliver(cfg: Config, brief: dict) -> dict:
 # ---------------- driver ----------------
 
 # Files each stage writes. Resetting a stage removes its files and those of all later stages.
-# Model answers (llm/<task>.response.json) are kept so they can be corrected and reused;
-# reset with --from triage/compose also removes that stage's request so it is written again.
 STAGES = {
     "collect": ["candidates.json"],
-    "triage": ["triage.json", "llm/triage.request.json", "llm/triage.request.md"],
+    "triage": ["triage.json"],
     "deep": ["deep.json"],
-    "compose": ["compose.json", "llm/compose.request.json", "llm/compose.request.md"],
+    "compose": ["compose.json"],
     "assemble": ["brief.json", "verification.json", "validation.json", "thumbs", "out", "preview", "outbox"],
 }
 
@@ -374,8 +371,7 @@ def _reasons(dropped: list[dict]) -> dict:
 
 
 def run(cfg: Config) -> dict:
-    """Run every stage that has not run yet. Raises LLMHandoffRequired when the hand-off
-    adapter needs an answer; returns the report when the run is finished."""
+    """Run every stage that has not run yet and return the report."""
     os.makedirs(cfg.run_dir, exist_ok=True)
     report = load_json(cfg.path("report.json")) if os.path.exists(cfg.path("report.json")) else {
         "date": cfg.run_date.isoformat(), "timings": {}, "llm_usage": {}}
@@ -391,7 +387,7 @@ def run(cfg: Config) -> dict:
         redact=(cfg.to,))
     if trace.id:
         report["trace"] = {"id": trace.id}
-    outcome: dict = {"error": None, "handoff": False}
+    outcome: dict = {"error": None}
 
     def code_stage(span, name, fn, numbers):
         with trace.span(span) as sp:
@@ -469,16 +465,13 @@ def run(cfg: Config) -> dict:
                     report["delivery"] = {"status": "skipped", "reason": str(e)}
                 sp.update(output={k: report["delivery"][k] for k in ("status", "transport") if k in report["delivery"]})
         return report
-    except LLMHandoffRequired:
-        outcome["handoff"] = True
-        raise   # a stop that is continued later, not a failure
     except BaseException as e:  # noqa: BLE001 - also the run time limit, which is a BaseException
         report["failed"] = {"stage": progress["stage"], "error": f"{type(e).__name__}: {str(e)[:300]}"}
         outcome["error"] = e
         raise
     finally:
         try:
-            ref = trace.finish(report, error=outcome["error"], handoff=outcome["handoff"])
+            ref = trace.finish(report, error=outcome["error"])
             if ref:
                 report["trace"] = ref
         finally:

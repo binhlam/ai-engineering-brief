@@ -5,8 +5,7 @@ import os
 import pytest
 
 from brief import cli, pipeline
-from brief.llm import LLMHandoffRequired, LLMResult
-from brief.llm.handoff import HandoffLLM
+from brief.llm import LLMResult
 from brief.mail.outbox import OutboxMailer
 
 from .conftest import FakeWeb, article_html
@@ -109,17 +108,18 @@ def test_validation_failure_blocks_delivery(tmp_path, now):
     assert not report["validation"]["ok"] and report["delivery"]["status"] == "blocked"
 
 
-def test_handoff_stops_twice_then_finishes(tmp_path, now):
-    cfg = make_cfg(tmp_path, now, HandoffLLM(str(tmp_path / "runs" / now.date().isoformat() / "llm")))
-    scripted = ScriptedLLM()
-    for task in ("triage", "compose"):
-        with pytest.raises(LLMHandoffRequired) as e:
-            pipeline.run(cfg)
-        req = json.load(open(e.value.request_path.replace(".md", ".json")))
-        answer = scripted.complete_json(type("R", (), {"task": task, "user": req["user"]})).data
-        with open(e.value.response_path, "w") as f:
-            json.dump(answer, f)
-    assert pipeline.run(cfg)["validation"]["ok"]
+def test_a_failed_run_continues_from_the_finished_stages(tmp_path, now):
+    class FailsAtCompose(ScriptedLLM):
+        def complete_json(self, req):
+            if req.task == "compose":
+                raise TimeoutError("read timed out")
+            return super().complete_json(req)
+
+    with pytest.raises(TimeoutError):
+        pipeline.run(make_cfg(tmp_path, now, FailsAtCompose()))
+    retry = ScriptedLLM()
+    assert pipeline.run(make_cfg(tmp_path, now, retry))["validation"]["ok"]
+    assert retry.calls == ["compose"]   # triage was answered by the first run and is not asked again
 
 
 def test_smtp_style_mailer_marks_sent(tmp_path, now):
@@ -135,13 +135,7 @@ def test_smtp_style_mailer_marks_sent(tmp_path, now):
 def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
     home = str(tmp_path / "runs")
 
-    def handoff(cfg):
-        raise LLMHandoffRequired("req.md", "resp.json")
-
-    monkeypatch.setattr(pipeline, "run", handoff)
-    assert cli.main(["--home", home, "run", "--dry-run"]) == cli.EXIT_LLM
-    assert json.loads(capsys.readouterr().out)["status"] == "llm_needed"
-
+    monkeypatch.setattr(cli, "make_llm", lambda: None)
     monkeypatch.setattr(pipeline, "run", lambda cfg: {"delivery": {"status": "blocked"}})
     assert cli.main(["--home", home, "--to", "a@b.c", "run"]) == cli.EXIT_FAILED
     monkeypatch.setattr(pipeline, "run", lambda cfg: {"delivery": {"status": "skipped"}})
@@ -150,10 +144,9 @@ def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
     assert cli.main(["--home", home, "--to", "a@b.c", "run"]) == cli.EXIT_OK
     assert cli.main(["--home", home, "run"]) == cli.EXIT_FAILED  # no recipient and not a dry run
 
-    assert cli.main(["--home", home, "mark-sent", "--message-id", "m1"]) == cli.EXIT_OK
     capsys.readouterr()
     assert cli.main(["--home", home, "status"]) == cli.EXIT_OK
-    assert json.loads(capsys.readouterr().out)["sent"] is True
+    assert json.loads(capsys.readouterr().out)["sent"] is False
 
 
 def test_press_item_linked_to_official_original_and_thumbnails(tmp_path, now):
@@ -228,11 +221,11 @@ def test_cli_reset(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == {"removed": []}
 
 
-def test_cli_api_failure_exits_11_for_handoff_fallback(tmp_path, monkeypatch, capsys):
+def test_cli_api_failure_exits_11(tmp_path, monkeypatch, capsys):
     from brief.llm import LLMOutputInvalid
     home = str(tmp_path / "runs")
     monkeypatch.setenv("GEMINI_API_KEY", "x")
-    monkeypatch.setattr(cli, "make_llm", lambda kind, run_dir: None)
+    monkeypatch.setattr(cli, "make_llm", lambda: None)
 
     def invalid(cfg):
         raise LLMOutputInvalid("every Gemini model failed")

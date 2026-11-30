@@ -5,7 +5,7 @@ from PIL import Image
 
 from brief import thumbnail
 from brief.mail import Email
-from brief.mail.outbox import OutboxMailer, connector_payload
+from brief.mail.outbox import OutboxMailer, outbox_payload
 from brief.mail.smtp import SmtpMailer, build_message
 
 
@@ -20,8 +20,8 @@ def email_with(tmp_path):
                  attachments=[{"cid": "att0", "file": f, "sha256": "abc", "filename": "thumb-00.jpg", "mimeType": "image/jpeg"}])
 
 
-def test_connector_payload_shape(tmp_path):
-    p = connector_payload(email_with(tmp_path))
+def test_outbox_payload_shape(tmp_path):
+    p = outbox_payload(email_with(tmp_path))
     assert p["to"] == ["me@example.com"] and p["htmlBody"].startswith("<img") and p["body"] == "plain"
     assert p["attachments"][0]["content"].startswith("sha256:abc:") and p["attachments"][0]["inline"] is True
 

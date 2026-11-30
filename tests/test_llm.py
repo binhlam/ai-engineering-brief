@@ -3,30 +3,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from brief.llm import LLMHandoffRequired, LLMOutputInvalid, LLMRequest
+from brief.llm import LLMOutputInvalid, LLMRequest
 from brief.llm.anthropic_api import AnthropicLLM
-from brief.llm.handoff import HandoffLLM
 from brief.prompts import schemas
 
 REQ = LLMRequest("triage", "system text", '{"x": 1}', schemas.TRIAGE)
 GOOD = {"selected": [{"id": "c1", "reason": "r"}], "hiring": []}
-
-
-def test_handoff_writes_request_then_reads_answer(tmp_path):
-    llm = HandoffLLM(str(tmp_path))
-    with pytest.raises(LLMHandoffRequired) as e:
-        llm.complete_json(REQ)
-    md = open(e.value.request_path).read()
-    assert "system text" in md and '{"x": 1}' in md and e.value.response_path in md
-    assert json.load(open(tmp_path / "triage.request.json"))["schema"] == schemas.TRIAGE
-    (tmp_path / "triage.response.json").write_text(json.dumps(GOOD))
-    assert llm.complete_json(REQ).data == GOOD
-
-
-def test_handoff_rejects_answer_that_breaks_the_schema(tmp_path):
-    (tmp_path / "triage.response.json").write_text(json.dumps({"selected": [{"id": "c1"}], "hiring": []}))
-    with pytest.raises(LLMOutputInvalid, match="selected/0"):
-        HandoffLLM(str(tmp_path)).complete_json(REQ)
 
 
 class FakeClient:

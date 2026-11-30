@@ -7,7 +7,7 @@ import time
 import pytest
 
 from brief import cli, pipeline, store
-from brief.llm import LLMHandoffRequired, LLMOutputInvalid
+from brief.llm import LLMOutputInvalid
 
 from .test_aws_adapters import FakeS3, S3Error
 from .test_pipeline import ScriptedLLM, make_cfg
@@ -243,19 +243,6 @@ def test_cli_time_limit_aborts_with_exit_1_and_a_notice(wired, monkeypatch, caps
     assert any(k.endswith("/report.json") for (_, k) in s3.objects)
 
 
-def test_cli_handoff_uploads_but_posts_no_notice(wired, monkeypatch):
-    run, s3, notifier, _ = wired
-
-    def handoff(cfg):
-        os.makedirs(cfg.run_dir, exist_ok=True)
-        pipeline.save_json(cfg.path("candidates.json"), {})
-        raise LLMHandoffRequired("req.md", "resp.json")
-
-    monkeypatch.setattr(pipeline, "run", handoff)
-    assert run() == cli.EXIT_LLM
-    assert notifier.sent == [] and any(k.endswith("/candidates.json") for (_, k) in s3.objects)
-
-
 def test_cli_upload_and_slack_problems_never_change_the_exit_code(wired, monkeypatch, capsys):
     run, s3, notifier, _ = wired
     s3.fail["runs/"] = OSError("s3 down")
@@ -298,14 +285,12 @@ def test_upload_without_a_run_folder_and_setup_failure_notice(tmp_path, now, mon
 # ---------------- CLI: wiring from the environment ----------------
 
 def test_max_seconds_defaults():
-    assert cli.max_seconds("handoff", {}) == 0
-    assert cli.max_seconds("api", {}) == 0                                   # local API run: no limit
-    assert cli.max_seconds("api", {"BRIEF_S3_BUCKET": "b"}) == 2700          # the Fargate task
-    assert cli.max_seconds("handoff", {"BRIEF_S3_BUCKET": "b"}) == 0
-    assert cli.max_seconds("handoff", {"BRIEF_MAX_SECONDS": "90"}) == 90
-    assert cli.max_seconds("api", {"BRIEF_S3_BUCKET": "b", "BRIEF_MAX_SECONDS": "0"}) == 0
+    assert cli.max_seconds({}) == 0                                   # local run: no limit
+    assert cli.max_seconds({"BRIEF_S3_BUCKET": "b"}) == 2700          # the Fargate task
+    assert cli.max_seconds({"BRIEF_MAX_SECONDS": "90"}) == 90
+    assert cli.max_seconds({"BRIEF_S3_BUCKET": "b", "BRIEF_MAX_SECONDS": "0"}) == 0
     with pytest.raises(SystemExit):
-        cli.max_seconds("api", {"BRIEF_MAX_SECONDS": "soon"})
+        cli.max_seconds({"BRIEF_MAX_SECONDS": "soon"})
 
 
 def test_time_limit_is_cleared_when_the_block_finishes():
@@ -341,4 +326,4 @@ def test_local_defaults_have_no_store_no_prefix_no_notifier(tmp_path, monkeypatc
     assert cli.main(["--home", str(tmp_path / "runs"), "run", "--dry-run"]) == cli.EXIT_OK
     cfg = captured["cfg"]
     assert cfg.store is None and cfg.subject_prefix == "" and not cfg.test_run
-    assert cli.make_notifier() is None and cli.max_seconds("handoff") == 0
+    assert cli.make_notifier() is None and cli.max_seconds() == 0

@@ -162,9 +162,9 @@ def test_slack_run_message_variants():
     assert "TEST RUN [AWS TEST]" in p["blocks"][0]["elements"][0]["text"]
     assert "not uploaded" in text_of(p) and "4 s" in text_of(p)
     dry = {"date": "2026-11-27", "delivery": {"status": "dry-run", "marker_error": "OSError: x"},
-           "llm_usage": {"triage": {"adapter": "handoff"}}, "run_store": {"errors": [{"key": "k"}]}}
+           "llm_usage": {"triage": {"adapter": "fake"}}, "run_store": {"errors": [{"key": "k"}]}}
     body = text_of(notify.run_message("c", dry, duration_s=None, s3_uri=None))
-    assert "handoff" in body and "sent marker not written" in body and "1 file(s) not uploaded" in body and "unknown" in body
+    assert "fake" in body and "sent marker not written" in body and "1 file(s) not uploaded" in body and "unknown" in body
     assert "none (cached)" in text_of(notify.run_message("c", {"delivery": {}}, duration_s=1, s3_uri=None))
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the brief CLI inside the Amazon Linux 2023 container, never on the host Python.
 # The run folder is mounted at the same absolute path inside the container, so every path the
-# pipeline prints (hand-off requests, outbox attachments) is valid on the host as well.
+# pipeline prints (run folder, outbox attachments) is valid on the host as well.
 #   bin/brief [brief args...]     e.g. bin/brief --to me@example.com run
 #   bin/brief test                run the unit tests in the container
 #   bin/brief ui-test             render the email in Chromium at phone/tablet/desktop widths;
@@ -51,7 +51,7 @@ if [[ "$WANT" != "$HAVE" ]]; then
 fi
 mkdir -p "$RUNS"
 ENV_ARGS=()
-for v in BRIEF_TO BRIEF_LLM BRIEF_MAIL BRIEF_MODEL BRIEF_EFFORT ANTHROPIC_API_KEY \
+for v in BRIEF_TO BRIEF_MAIL BRIEF_MODEL BRIEF_EFFORT ANTHROPIC_API_KEY \
          GEMINI_API_KEY BRIEF_LLM_PROVIDER BRIEF_GEMINI_MODELS \
          BRIEF_SMTP_HOST BRIEF_SMTP_PORT BRIEF_SMTP_USER BRIEF_SMTP_PASSWORD BRIEF_MAIL_FROM \
          BRIEF_SUBJECT_PREFIX BRIEF_S3_BUCKET BRIEF_MAX_SECONDS BRIEF_SLACK_CHANNEL SLACK_BOT_TOKEN \
