@@ -19,7 +19,7 @@ src_hash() { (cd "$REPO" && find src pyproject.toml Dockerfile -type f -not -pat
 ensure_docker() {
   docker info >/dev/null 2>&1 && return 0
   if [[ "$(uname)" == "Darwin" ]]; then
-    open -ga Docker   # start Docker Desktop in the background (scheduled runs after a reboot)
+    open -ga Docker   # start Docker Desktop in the background when it is not running
     for _ in $(seq 1 60); do docker info >/dev/null 2>&1 && return 0; sleep 2; done
   fi
   echo '{"status": "error", "error": "Docker is not running"}' >&2
@@ -42,7 +42,7 @@ case "${1:-}" in
       -v "$REPO/artifacts/ui:/artifacts" "$IMAGE:uitest" ;;
 esac
 # Rebuild when the code changed since the image was built (a content hash stored as an image label),
-# so a scheduled run never uses a stale image.
+# so a run never uses a stale image.
 WANT="$(src_hash)"
 HAVE="$(docker image inspect -f '{{ index .Config.Labels "brief.src" }}' "$IMAGE:latest" 2>/dev/null || true)"
 if [[ "$WANT" != "$HAVE" ]]; then
