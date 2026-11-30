@@ -8,11 +8,10 @@ Usage:
 Writes <out_dir>/brief.html, <out_dir>/brief.txt and, in email mode,
 <out_dir>/attachments.json: the inline attachments in cid order, each
 {"cid": "att0", "file": ..., "sha256": ..., "filename": ..., "mimeType": "image/jpeg"}.
-Pass them to Gmail send_message as attachments with inline: true, in that order,
-content "sha256:<sha256>:<file>".
+The mailers attach them inline in that order, so each image is referenced as cid:attN.
 
-The layout lives here, not in the model's head: the agent only writes brief.json.
-See references/content-schema.md for the JSON fields.
+The layout lives here, not in the model's head: the model only writes the content, and
+code merges it with the checked facts into brief.json (see pipeline.py and assemble.py).
 """
 import hashlib
 import html

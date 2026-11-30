@@ -24,6 +24,7 @@ COMPOSE = _obj({
     "stories": {"type": "array", "items": _obj({
         "id": S, "tag": {"type": "string", "enum": TAGS}, "title": S, "summary": S, "why": S,
         "fallback_label": S, "use_official_source": {"type": "boolean"}})},
+    "top_ranking": {"type": "array", "items": _obj({"id": S, "reason": S})},
     "rejected": {"type": "array", "items": _obj({"id": S, "reason": S})},
     "hiring": _obj({"items": {"type": "array", "items": _obj({"id": S, "text": S})}, "takeaway": S}),
     "charts": {"type": "array", "items": _obj({

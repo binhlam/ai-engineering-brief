@@ -5,11 +5,9 @@ import os
 import pytest
 
 from brief import cli, pipeline
-from brief.llm import LLMHandoffRequired, LLMResult
-from brief.llm.handoff import HandoffLLM
-from brief.mail.outbox import OutboxMailer
+from brief.llm import LLMResult
 
-from .conftest import FakeWeb, article_html
+from .conftest import CaptureMailer, FakeWeb, article_html
 
 N = 10
 FEED = "https://feed.test/rss"
@@ -50,6 +48,7 @@ class ScriptedLLM:
         stories = [{"id": i["id"], "tag": "CLAUDE", "title": i["title"], "summary": "Anthropic says things.",
                     "why": "It matters.", "fallback_label": "Claude", "use_official_source": False} for i in data["items"]]
         return LLMResult({"headline": "H", "subtitle": "S", "stories": stories, "rejected": [],
+                          "top_ranking": [{"id": stories[0]["id"], "reason": "r"}],
                           "hiring": {"items": [], "takeaway": ""}, "charts": [],
                           "tip": {"text": "Do this.", "id": stories[0]["id"]}, "rumours": ""}, {"adapter": "fake"})
 
@@ -61,7 +60,7 @@ def no_thumb(url):
 def make_cfg(tmp_path, now, llm, mailer=None, dry_run=False):
     run_dir = str(tmp_path / "runs" / now.date().isoformat())
     return pipeline.Config(run_dir=run_dir, to="me@example.com", now=now, llm=llm,
-                           mailer=mailer or OutboxMailer(os.path.join(run_dir, "outbox")), dry_run=dry_run,
+                           mailer=mailer or CaptureMailer(), dry_run=dry_run,
                            fetch=build_web(now), find_thumbnail=no_thumb, sources=SOURCES, shortlist_size=20)
 
 
@@ -74,8 +73,8 @@ def test_full_run_builds_validates_and_delivers(tmp_path, now):
     assert report["accepted"] == N and report["validation"]["stats"]["tiers"]["Official"] == N
     assert report["sources_failed"] == [{"source": "Broken", "items": 0, "error": report["sources_failed"][0]["error"]}]
     assert report["delivery"]["status"] == "ready"
-    payload = json.load(open(os.path.join(cfg.run_dir, "outbox", "email.json")))
-    assert payload["subject"] == "Daily AI Engineering News Brief - 2026-11-27" and payload["to"] == ["me@example.com"]
+    email = cfg.mailer.emails[-1]
+    assert email.subject == "Daily AI Engineering News Brief - 2026-11-27" and email.to == "me@example.com"
     for f in ("candidates.json", "deep.json", "brief.json", "verification.json", "validation.json",
               "out/brief.html", "preview/brief.html", "report.json"):
         assert os.path.exists(os.path.join(cfg.run_dir, f)), f
@@ -93,7 +92,7 @@ def test_stages_are_cached_and_delivery_happens_once(tmp_path, now):
 def test_dry_run_does_not_deliver(tmp_path, now):
     cfg = make_cfg(tmp_path, now, ScriptedLLM(), dry_run=True)
     assert pipeline.run(cfg)["delivery"] == {"status": "dry-run"}
-    assert not os.path.exists(os.path.join(cfg.run_dir, "outbox"))
+    assert cfg.mailer.emails == []
 
 
 def test_validation_failure_blocks_delivery(tmp_path, now):
@@ -108,17 +107,18 @@ def test_validation_failure_blocks_delivery(tmp_path, now):
     assert not report["validation"]["ok"] and report["delivery"]["status"] == "blocked"
 
 
-def test_handoff_stops_twice_then_finishes(tmp_path, now):
-    cfg = make_cfg(tmp_path, now, HandoffLLM(str(tmp_path / "runs" / now.date().isoformat() / "llm")))
-    scripted = ScriptedLLM()
-    for task in ("triage", "compose"):
-        with pytest.raises(LLMHandoffRequired) as e:
-            pipeline.run(cfg)
-        req = json.load(open(e.value.request_path.replace(".md", ".json")))
-        answer = scripted.complete_json(type("R", (), {"task": task, "user": req["user"]})).data
-        with open(e.value.response_path, "w") as f:
-            json.dump(answer, f)
-    assert pipeline.run(cfg)["validation"]["ok"]
+def test_a_failed_run_continues_from_the_finished_stages(tmp_path, now):
+    class FailsAtCompose(ScriptedLLM):
+        def complete_json(self, req):
+            if req.task == "compose":
+                raise TimeoutError("read timed out")
+            return super().complete_json(req)
+
+    with pytest.raises(TimeoutError):
+        pipeline.run(make_cfg(tmp_path, now, FailsAtCompose()))
+    retry = ScriptedLLM()
+    assert pipeline.run(make_cfg(tmp_path, now, retry))["validation"]["ok"]
+    assert retry.calls == ["compose"]   # triage was answered by the first run and is not asked again
 
 
 def test_smtp_style_mailer_marks_sent(tmp_path, now):
@@ -134,25 +134,19 @@ def test_smtp_style_mailer_marks_sent(tmp_path, now):
 def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
     home = str(tmp_path / "runs")
 
-    def handoff(cfg):
-        raise LLMHandoffRequired("req.md", "resp.json")
-
-    monkeypatch.setattr(pipeline, "run", handoff)
-    assert cli.main(["--home", home, "run", "--dry-run"]) == cli.EXIT_LLM
-    assert json.loads(capsys.readouterr().out)["status"] == "llm_needed"
-
+    monkeypatch.setattr(cli, "make_llm", lambda: None)
+    monkeypatch.setattr(cli, "make_mailer", lambda kind: None)   # exit codes only; nothing is sent
     monkeypatch.setattr(pipeline, "run", lambda cfg: {"delivery": {"status": "blocked"}})
-    assert cli.main(["--home", home, "--to", "a@b.c", "run"]) == cli.EXIT_FAILED
+    assert cli.main(["--home", home, "--to", "a@b.c", "run", "--mail", "smtp"]) == cli.EXIT_FAILED
     monkeypatch.setattr(pipeline, "run", lambda cfg: {"delivery": {"status": "skipped"}})
-    assert cli.main(["--home", home, "--to", "a@b.c", "run"]) == cli.EXIT_SENT
+    assert cli.main(["--home", home, "--to", "a@b.c", "run", "--mail", "smtp"]) == cli.EXIT_SENT
     monkeypatch.setattr(pipeline, "run", lambda cfg: {"delivery": {"status": "ready"}})
-    assert cli.main(["--home", home, "--to", "a@b.c", "run"]) == cli.EXIT_OK
-    assert cli.main(["--home", home, "run"]) == cli.EXIT_FAILED  # no recipient and not a dry run
+    assert cli.main(["--home", home, "--to", "a@b.c", "run", "--mail", "smtp"]) == cli.EXIT_OK
+    assert cli.main(["--home", home, "run", "--mail", "smtp"]) == cli.EXIT_FAILED  # no recipient and not a dry run
 
-    assert cli.main(["--home", home, "mark-sent", "--message-id", "m1"]) == cli.EXIT_OK
     capsys.readouterr()
     assert cli.main(["--home", home, "status"]) == cli.EXIT_OK
-    assert json.loads(capsys.readouterr().out)["sent"] is True
+    assert json.loads(capsys.readouterr().out)["sent"] is False
 
 
 def test_press_item_linked_to_official_original_and_thumbnails(tmp_path, now):
@@ -189,7 +183,7 @@ def test_press_item_linked_to_official_original_and_thumbnails(tmp_path, now):
 
     run_dir = str(tmp_path / "runs" / now.date().isoformat())
     cfg = pipeline.Config(run_dir=run_dir, to="me@example.com", now=now, llm=ConfirmOriginal(),
-                          mailer=OutboxMailer(os.path.join(run_dir, "outbox")), fetch=web,
+                          mailer=CaptureMailer(), fetch=web,
                           find_thumbnail=thumb_find, download_thumbnail=thumb_download,
                           sources=sources, shortlist_size=20)
     report = pipeline.run(cfg)
@@ -198,7 +192,7 @@ def test_press_item_linked_to_official_original_and_thumbnails(tmp_path, now):
     press = [s for s in brief["stories"] if "databricks.com" in s["url"]]
     assert press and press[0]["tier"] == "Official" and press[0]["source_name"] == "databricks.com"
     assert report["thumbnails"] == len(brief["stories"])
-    assert len(json.load(open(os.path.join(run_dir, "outbox", "email.json")))["attachments"]) == len(brief["stories"])
+    assert len(cfg.mailer.emails[-1].attachments) == len(brief["stories"])
 
 
 def test_unreachable_article_is_not_usable(tmp_path, now):
@@ -227,11 +221,11 @@ def test_cli_reset(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == {"removed": []}
 
 
-def test_cli_api_failure_exits_11_for_handoff_fallback(tmp_path, monkeypatch, capsys):
+def test_cli_api_failure_exits_11(tmp_path, monkeypatch, capsys):
     from brief.llm import LLMOutputInvalid
     home = str(tmp_path / "runs")
     monkeypatch.setenv("GEMINI_API_KEY", "x")
-    monkeypatch.setattr(cli, "make_llm", lambda kind, run_dir: None)
+    monkeypatch.setattr(cli, "make_llm", lambda: None)
 
     def invalid(cfg):
         raise LLMOutputInvalid("every Gemini model failed")

@@ -13,7 +13,10 @@ Code has already verified: the page answers, it is on the expected site, its dat
 
 Then write the email content:
 
-- `stories`: 9 to 12 items. The FIRST item is the top story: the most significant one. Order after it: Claude/Anthropic, other labs, agents/coding, data engineering/text-to-SQL, benchmarks/big tech, community last. Include at least one practical tip/best-practice item (tag TIPS & BEST PRACTICES) and, when anything qualifies, 1-2 data engineering or text-to-SQL items.
+Repeats: `recently_covered` lists the stories that the briefs of the last days already sent (date, original title, the headline used, and whether it was the top story). The reader has read them. Reject an item that reports the same news again (reason "already covered on <date>"). Keep a follow-up only when the article reports a material new development (general availability after a beta, new benchmark results, new figures, a reversal); its summary must then start from what is new.
+
+- `top_ranking`: before writing, rank the 3 most significant NEW stories among the items you use, most significant first, each with a one-line reason (impact for engineers building with AI, novelty, how official and concrete it is). A story covered in `recently_covered`, or a follow-up of one, must never be ranked here: two briefs in a row must not lead with the same story. Code puts the first ranked story that passed its checks on top.
+- `stories`: 9 to 12 items; when fewer good new items exist, use fewer (at least 6) rather than repeating covered news or adding weak items. The FIRST item is the top story: the first story of your `top_ranking`. Order after it: Claude/Anthropic, other labs, agents/coding, data engineering/text-to-SQL, benchmarks/big tech, community last. Include at least one practical tip/best-practice item (tag TIPS & BEST PRACTICES) and, when anything qualifies, 1-2 data engineering or text-to-SQL items.
 - `title`: your own short headline (max ~90 characters).
 - `summary`: 2-3 sentences that start with the source ("Anthropic's engineering blog explains ..."). Facts and figures only. Paraphrase; at most one quote under 15 words.
 - `why`: one sentence: why it matters for an engineer building with AI, or the concrete takeaway for a tip.

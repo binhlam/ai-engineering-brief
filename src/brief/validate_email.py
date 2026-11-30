@@ -130,10 +130,10 @@ def main(brief_path, out_dir):
     if re.search(r'<td[^>]*bgcolor="%s"[^>]*>\s*</td>' % TEAL, html):
         errors.append("design: empty teal media tile")
 
-    # ---- images: Gmail connector keeps only inline cid images ----
+    # ---- images: only inline cid images are allowed ----
     external = re.findall(r'<img[^>]+src="(https?:[^"]+)"', html)
     if external:
-        errors.append(f"{len(external)} <img> with external URLs; the Gmail connector strips them. Use image_file + inline attachments")
+        errors.append(f"{len(external)} <img> with external URLs; mail clients block them. Use image_file + inline attachments")
     if "data:image" in html:
         errors.append("data: images found; this is a --preview render, not the email render")
     cids = re.findall(r'src="cid:(att\d+)"', html)

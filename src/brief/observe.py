@@ -29,7 +29,6 @@ import os
 from contextlib import contextmanager
 from typing import Any, Callable
 
-from .llm import LLMHandoffRequired
 
 logger = logging.getLogger("brief.observe")
 
@@ -157,9 +156,6 @@ class RunTrace:
         safe = _SafeObservation(observation, self._capture)
         try:
             yield safe
-        except LLMHandoffRequired:
-            safe.update(status_message="stopped: a model answer is needed (hand-off)")
-            raise
         except BaseException as e:   # also the run time limit, which is a BaseException
             safe.update(level="ERROR", status_message=self._clean(e))
             raise
@@ -173,12 +169,11 @@ class RunTrace:
         """A code stage. Give it small numbers with `.update(output=...)`."""
         return self._observe(name=name, as_type="span")
 
-    def model_call(self, req: Any, *, handoff: bool = False):
-        """A model step. An API call is a generation; an answer read from a hand-off file is a
-        plain span marked `adapter: handoff`, because no model was called by this process."""
+    def model_call(self, req: Any):
+        """A model step, recorded as a generation."""
         kwargs: dict[str, Any] = {
-            "name": req.task, "as_type": "span" if handoff else "generation",
-            "metadata": {"prompt_version": req.version, **({"adapter": "handoff"} if handoff else {})}}
+            "name": req.task, "as_type": "generation",
+            "metadata": {"prompt_version": req.version}}
         if self._capture:
             kwargs["input"] = [{"role": "system", "content": clip(req.system)},
                                {"role": "user", "content": clip(req.user)}]
@@ -192,14 +187,14 @@ class RunTrace:
         except Exception as e:  # noqa: BLE001
             _warn("langfuse score failed", e)
 
-    def finish(self, report: dict, *, error: BaseException | None = None, handoff: bool = False) -> dict | None:
+    def finish(self, report: dict, *, error: BaseException | None = None) -> dict | None:
         """Close the trace with the outcome of the run and its scores. Returns
         {"id": ..., "url": ...} for the report (url only when the SDK can build it)."""
         if self._root is None or self._done:
             return None
         self._done = True
         validation = report.get("validation") or {}
-        output: dict[str, Any] = {"status": "handoff" if handoff else "failed" if error is not None
+        output: dict[str, Any] = {"status": "failed" if error is not None
                                   else (report.get("delivery") or {}).get("status", "unknown")}
         for key in ("collected", "shortlisted", "read_in_full", "accepted", "rejected_by_model", "thumbnails"):
             if key in report:
@@ -262,7 +257,7 @@ class Observer:
 
     def start_run(self, *, run_date: str, tags: list[str], metadata: dict | None = None,
                   redact: tuple[str, ...] = ()) -> RunTrace:
-        """Open the trace of one run. The runs of one day (a hand-off run is several processes)
+        """Open the trace of one run. The runs of one day (for example a retry after a failure)
         share the Langfuse session `ai-brief-<date>`."""
         if self.client is None:
             return RunTrace()

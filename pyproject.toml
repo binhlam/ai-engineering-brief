@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ai-engineering-brief"
 version = "0.1.0"
-description = "Daily AI engineering news brief: feeds collected and checked by code, curated by Claude"
+description = "Daily AI engineering news brief: feeds collected and checked by code, curated by a model API (Gemini, Claude as fallback)"
 requires-python = ">=3.11"
 dependencies = ["Pillow>=10", "jsonschema>=4", "tzdata"]
 

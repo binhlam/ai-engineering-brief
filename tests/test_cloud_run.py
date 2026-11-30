@@ -7,7 +7,7 @@ import time
 import pytest
 
 from brief import cli, pipeline, store
-from brief.llm import LLMHandoffRequired, LLMOutputInvalid
+from brief.llm import LLMOutputInvalid
 
 from .test_aws_adapters import FakeS3, S3Error
 from .test_pipeline import ScriptedLLM, make_cfg
@@ -52,8 +52,7 @@ def test_subject_prefix_is_prepended(tmp_path, now):
     cfg = make_cfg(tmp_path, now, ScriptedLLM())
     cfg.subject_prefix = "[AWS TEST] "
     pipeline.run(cfg)
-    payload = json.load(open(os.path.join(cfg.run_dir, "outbox", "email.json")))
-    assert payload["subject"] == "[AWS TEST] Daily AI Engineering News Brief - 2026-11-27"
+    assert cfg.mailer.emails[-1].subject == "[AWS TEST] Daily AI Engineering News Brief - 2026-11-27"
 
 
 def test_sent_run_writes_local_and_s3_marker(tmp_path, now):
@@ -138,7 +137,7 @@ def wired(tmp_path, now, monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
     def run(*extra):
-        return cli.main(["--home", str(tmp_path / "runs"), "--to", "me@example.com", "run", "--llm", "api", *extra])
+        return cli.main(["--home", str(tmp_path / "runs"), "--to", "me@example.com", "run", "--llm", "api", "--mail", "ses", *extra])   # as on AWS
 
     return run, s3, notifier, state
 
@@ -243,19 +242,6 @@ def test_cli_time_limit_aborts_with_exit_1_and_a_notice(wired, monkeypatch, caps
     assert any(k.endswith("/report.json") for (_, k) in s3.objects)
 
 
-def test_cli_handoff_uploads_but_posts_no_notice(wired, monkeypatch):
-    run, s3, notifier, _ = wired
-
-    def handoff(cfg):
-        os.makedirs(cfg.run_dir, exist_ok=True)
-        pipeline.save_json(cfg.path("candidates.json"), {})
-        raise LLMHandoffRequired("req.md", "resp.json")
-
-    monkeypatch.setattr(pipeline, "run", handoff)
-    assert run() == cli.EXIT_LLM
-    assert notifier.sent == [] and any(k.endswith("/candidates.json") for (_, k) in s3.objects)
-
-
 def test_cli_upload_and_slack_problems_never_change_the_exit_code(wired, monkeypatch, capsys):
     run, s3, notifier, _ = wired
     s3.fail["runs/"] = OSError("s3 down")
@@ -291,21 +277,19 @@ def test_upload_without_a_run_folder_and_setup_failure_notice(tmp_path, now, mon
         raise SystemExit("error: --llm api needs ANTHROPIC_API_KEY or GEMINI_API_KEY")
     monkeypatch.setattr(cli, "build_config", no_key)
     with pytest.raises(SystemExit):
-        cli.main(["--home", str(tmp_path / "runs"), "--to", "a@b.c", "run", "--llm", "api"])
+        cli.main(["--home", str(tmp_path / "runs"), "--to", "a@b.c", "run", "--llm", "api", "--mail", "ses"])
     assert "failed at setup" in notifier.sent[0]["text"] and "needs ANTHROPIC_API_KEY" in body(notifier.sent[0])
 
 
 # ---------------- CLI: wiring from the environment ----------------
 
 def test_max_seconds_defaults():
-    assert cli.max_seconds("handoff", {}) == 0
-    assert cli.max_seconds("api", {}) == 0                                   # local API run: no limit
-    assert cli.max_seconds("api", {"BRIEF_S3_BUCKET": "b"}) == 2700          # the Fargate task
-    assert cli.max_seconds("handoff", {"BRIEF_S3_BUCKET": "b"}) == 0
-    assert cli.max_seconds("handoff", {"BRIEF_MAX_SECONDS": "90"}) == 90
-    assert cli.max_seconds("api", {"BRIEF_S3_BUCKET": "b", "BRIEF_MAX_SECONDS": "0"}) == 0
+    assert cli.max_seconds({}) == 0                                   # local run: no limit
+    assert cli.max_seconds({"BRIEF_S3_BUCKET": "b"}) == 2700          # the Fargate task
+    assert cli.max_seconds({"BRIEF_MAX_SECONDS": "90"}) == 90
+    assert cli.max_seconds({"BRIEF_S3_BUCKET": "b", "BRIEF_MAX_SECONDS": "0"}) == 0
     with pytest.raises(SystemExit):
-        cli.max_seconds("api", {"BRIEF_MAX_SECONDS": "soon"})
+        cli.max_seconds({"BRIEF_MAX_SECONDS": "soon"})
 
 
 def test_time_limit_is_cleared_when_the_block_finishes():
@@ -318,6 +302,7 @@ def test_time_limit_is_cleared_when_the_block_finishes():
 
 
 def test_build_config_reads_prefix_store_and_ses_from_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "make_llm", lambda: "fake-llm")   # wiring only; `run` needs no model key here
     import boto3
     monkeypatch.setattr(boto3, "client", lambda service, **kw: (service, kw.get("region_name")))
     for k, v in {"BRIEF_SUBJECT_PREFIX": "[AWS TEST] ", "BRIEF_S3_BUCKET": "bucket", "BRIEF_MAIL_FROM": "f@example.com",
@@ -334,6 +319,7 @@ def test_build_config_reads_prefix_store_and_ses_from_env(tmp_path, monkeypatch)
 
 
 def test_local_defaults_have_no_store_no_prefix_no_notifier(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "make_llm", lambda: "fake-llm")   # wiring only; `run` needs no model key here
     for name in ("BRIEF_SUBJECT_PREFIX", "BRIEF_S3_BUCKET", "SLACK_BOT_TOKEN", "BRIEF_SLACK_CHANNEL", "BRIEF_MAX_SECONDS"):
         monkeypatch.delenv(name, raising=False)
     captured = {}
@@ -341,4 +327,10 @@ def test_local_defaults_have_no_store_no_prefix_no_notifier(tmp_path, monkeypatc
     assert cli.main(["--home", str(tmp_path / "runs"), "run", "--dry-run"]) == cli.EXIT_OK
     cfg = captured["cfg"]
     assert cfg.store is None and cfg.subject_prefix == "" and not cfg.test_run
-    assert cli.make_notifier() is None and cli.max_seconds("handoff") == 0
+    assert cli.make_notifier() is None and cli.max_seconds() == 0
+
+
+def test_a_real_run_needs_a_mail_transport(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("BRIEF_MAIL", raising=False)
+    assert cli.main(["--home", str(tmp_path / "runs"), "--to", "me@example.com", "run"]) == cli.EXIT_FAILED
+    assert "--mail smtp|ses" in capsys.readouterr().err

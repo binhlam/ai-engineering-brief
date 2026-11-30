@@ -143,6 +143,6 @@ def test_end_to_end_injection_never_reaches_the_email(tmp_path, now):
 def test_mark_sent_updates_the_report(tmp_path, now):
     cfg = make_cfg(tmp_path, now, ScriptedLLM())
     pipeline.run(cfg)
-    pipeline.mark_sent(cfg, {"transport": "gmail-connector", "status": "sent", "message_id": "m1"})
+    pipeline.mark_sent(cfg, {"transport": "smtp", "status": "sent", "message_id": "m1"})
     report = json.load(open(cfg.path("report.json")))
     assert report["delivery"]["status"] == "sent" and report["delivery"]["message_id"] == "m1"

@@ -1,9 +1,8 @@
 """The delivery port. The pipeline builds one Email and hands it to a Mailer:
 
-- OutboxMailer (local): writes outbox/email.json in the exact shape the Gmail connector's
-  send_message takes; the Claude Code session sends it and runs `brief mark-sent`.
 - SmtpMailer: sends a multipart/related MIME mail with inline cid images (Gmail SMTP with an
-  app password locally, or Amazon SES SMTP on AWS)."""
+  app password, or Amazon SES SMTP).
+- SesMailer: sends the same MIME mail through the Amazon SES API with the task role."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

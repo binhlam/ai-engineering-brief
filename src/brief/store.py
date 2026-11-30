@@ -3,6 +3,7 @@ empty disk every day, so nothing local survives a run).
 
   s3://<bucket>/sent/<YYYY-MM-DD>                 JSON marker: the brief of that day was sent
   s3://<bucket>/runs/<YYYY-MM-DD>/<UTC stamp>/    a copy of the run folder, one per run
+  s3://<bucket>/history/<YYYY-MM-DD>.json         the stories that brief sent (history.py)
 
 The client is injectable; tests use a fake and never touch the network.
 """
@@ -60,6 +61,52 @@ class S3RunStore:
                                Body=json.dumps(info, ensure_ascii=False).encode("utf-8"),
                                ContentType="application/json")
         return self.uri(self.marker_key(day))
+
+    # ---- history of sent briefs (see history.py) ----
+    @staticmethod
+    def history_key(day: str) -> str:
+        return f"history/{day}.json"
+
+    def _get_json(self, key: str) -> dict | None:
+        try:
+            obj = self.client.get_object(Bucket=self.bucket, Key=key)
+        except Exception as e:  # noqa: BLE001 - botocore ClientError, told apart by its code
+            if _is_missing(e):
+                return None
+            raise
+        try:
+            return json.loads(obj["Body"].read())
+        except ValueError:
+            return None
+
+    def put_history(self, rec: dict) -> str:
+        key = self.history_key(rec["day"])
+        self.client.put_object(Bucket=self.bucket, Key=key,
+                               Body=json.dumps(rec, ensure_ascii=False).encode("utf-8"),
+                               ContentType="application/json")
+        return self.uri(key)
+
+    def history(self, day: str) -> dict | None:
+        """The stories the brief of that day sent, or None when no brief went out. A day sent
+        before history files existed is rebuilt from the uploaded run whose report says sent."""
+        from . import history  # local import: history imports selection, which is pure
+
+        rec = self._get_json(self.history_key(day))
+        if rec is not None:
+            return rec
+        marker = self.sent(day)
+        if marker is None:
+            return None
+        listing = self.client.list_objects_v2(Bucket=self.bucket, Prefix=f"runs/{day}/", Delimiter="/")
+        prefixes = sorted((p["Prefix"] for p in listing.get("CommonPrefixes", [])), reverse=True)
+        for prefix in prefixes:   # newest run first
+            report = self._get_json(prefix + "report.json") or {}
+            if (report.get("delivery") or {}).get("status") != "sent":
+                continue
+            vlog, deep = self._get_json(prefix + "verification.json"), self._get_json(prefix + "deep.json")
+            if vlog and deep:
+                return history.record(day, marker.get("at"), vlog, deep.get("items", {}))
+        return {"day": day, "sent_at": marker.get("at"), "stories": []}
 
     # ---- run folder ----
     @staticmethod

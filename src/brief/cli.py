@@ -1,12 +1,10 @@
 """Command line.
 
-  brief run       [--llm handoff|api] [--mail outbox|smtp|ses] [--dry-run] [--fresh]
-  brief mark-sent [--message-id ID]      (after the Gmail connector sent outbox/email.json)
+  brief run       [--mail smtp|ses] [--dry-run] [--fresh]
   brief status
   brief reset --from collect|triage|deep|compose|assemble   (redo a stage and everything after it)
 
-Exit codes of `run`: 0 finished (see report), 10 a model answer is needed (hand-off),
-11 the model API failed (re-run with --llm handoff to let the Claude Code session answer),
+Exit codes of `run`: 0 finished (see report), 11 the model API failed,
 1 failed (validation, error or the run time limit BRIEF_MAX_SECONDS), 3 already sent today.
 
 After every `run`, when the environment asks for it: the run folder is copied to S3
@@ -28,11 +26,11 @@ from datetime import datetime
 from pathlib import Path
 
 from . import notify, observe, pipeline, store
-from .llm import LLMHandoffRequired, LLMOutputInvalid
+from .llm import LLMOutputInvalid
 
-EXIT_OK, EXIT_FAILED, EXIT_SENT, EXIT_LLM, EXIT_API_FAILED = 0, 1, 3, 10, 11
+EXIT_OK, EXIT_FAILED, EXIT_SENT, EXIT_API_FAILED = 0, 1, 3, 11
 DEFAULT_HOME = Path(__file__).resolve().parents[2] / "runs"
-DEFAULT_MAX_SECONDS_CLOUD = 2700   # 45 minutes: --llm api with BRIEF_S3_BUCKET set (the Fargate task)
+DEFAULT_MAX_SECONDS_CLOUD = 2700   # 45 minutes when BRIEF_S3_BUCKET is set (the Fargate task)
 
 
 class RunTimeout(BaseException):
@@ -40,7 +38,7 @@ class RunTimeout(BaseException):
     blocks around feeds, pages and thumbnails cannot swallow it."""
 
 
-def max_seconds(llm: str, env=os.environ) -> int:
+def max_seconds(env=os.environ) -> int:
     """Hard limit for one run in seconds; 0 means no limit (the local default)."""
     raw = (env.get("BRIEF_MAX_SECONDS") or "").strip()
     if raw:
@@ -48,7 +46,7 @@ def max_seconds(llm: str, env=os.environ) -> int:
             return max(0, int(raw))
         except ValueError:
             raise SystemExit("error: BRIEF_MAX_SECONDS must be a whole number of seconds") from None
-    if llm == "api" and (env.get("BRIEF_S3_BUCKET") or "").strip():
+    if (env.get("BRIEF_S3_BUCKET") or "").strip():
         return DEFAULT_MAX_SECONDS_CLOUD
     return 0
 
@@ -110,23 +108,20 @@ def _provider(name: str):
     return AnthropicLLM()
 
 
-def make_llm(kind: str, run_dir: str):
-    if kind == "api":
-        from .llm.fallback import FallbackLLM
-        return FallbackLLM([(name, _provider(name)) for name in api_providers()])
-    from .llm.handoff import HandoffLLM
-    return HandoffLLM(os.path.join(run_dir, "llm"))
+def make_llm():
+    from .llm.fallback import FallbackLLM
+    return FallbackLLM([(name, _provider(name)) for name in api_providers()])
 
 
-def make_mailer(kind: str, run_dir: str):
+def make_mailer(kind: str | None):
+    """SMTP or SES; None for a dry run, which builds and validates but sends nothing."""
     if kind == "smtp":
         from .mail.smtp import SmtpMailer
         return SmtpMailer()
     if kind == "ses":
         from .mail.ses import SesMailer
         return SesMailer()
-    from .mail.outbox import OutboxMailer
-    return OutboxMailer(os.path.join(run_dir, "outbox"))
+    return None
 
 
 def build_config(args) -> pipeline.Config:
@@ -135,8 +130,8 @@ def build_config(args) -> pipeline.Config:
     if getattr(args, "fresh", False) and os.path.isdir(run_dir):
         shutil.rmtree(run_dir)
     return pipeline.Config(run_dir=run_dir, to=args.to or "", now=now,
-                           llm=make_llm(getattr(args, "llm", "handoff"), run_dir),
-                           mailer=make_mailer(getattr(args, "mail", "outbox"), run_dir),
+                           llm=make_llm() if getattr(args, "cmd", "") == "run" else None,
+                           mailer=make_mailer(getattr(args, "mail", None)),
                            dry_run=getattr(args, "dry_run", False),
                            subject_prefix=os.environ.get("BRIEF_SUBJECT_PREFIX", ""),
                            store=make_store())
@@ -163,12 +158,15 @@ def cmd_run(args) -> int:
     if not args.to and not args.dry_run:
         print("error: --to or BRIEF_TO is required unless --dry-run", file=sys.stderr)
         return EXIT_FAILED
+    if not args.mail and not args.dry_run:
+        print("error: --mail smtp|ses (or BRIEF_MAIL) is required unless --dry-run", file=sys.stderr)
+        return EXIT_FAILED
     started = time.monotonic()
-    out = {"report": None, "failure": None, "handoff": False}
+    out = {"report": None, "failure": None}
     cfg = None
     observer = make_observer()
     try:
-        with time_limit(max_seconds(args.llm)):
+        with time_limit(max_seconds()):
             cfg = build_config(args)
             cfg.observer = observer
             return _run(cfg, args, out)
@@ -187,19 +185,11 @@ def cmd_run(args) -> int:
 def _run(cfg: pipeline.Config, args, out: dict) -> int:
     try:
         report = pipeline.run(cfg)
-    except LLMHandoffRequired as e:
-        out["handoff"] = True
-        print(json.dumps({"status": "llm_needed", "request": e.request_path, "write_answer_to": e.response_path}))
-        return EXIT_LLM
     except LLMOutputInvalid as e:
         out["failure"] = f"{type(e).__name__}: {str(e)[:300]}"
-        if args.llm == "api":
-            return api_failed(e)
-        print(json.dumps({"status": "llm_answer_invalid", "error": str(e),
-                          "hint": "fix or delete the answer file named in the error, then re-run"}))
-        return EXIT_FAILED
+        return api_failed(e)
     except Exception as e:  # noqa: BLE001 - provider SDK errors (auth, network, quota) end here
-        if args.llm == "api" and _from_llm_api(e):
+        if _from_llm_api(e):
             out["failure"] = f"{type(e).__name__}: {str(e)[:300]}"
             return api_failed(e)
         raise
@@ -221,7 +211,7 @@ def finish(cfg: pipeline.Config | None, out: dict, duration_s: float) -> None:
     try:
         upload = upload_run(cfg) if cfg is not None and cfg.store is not None else None
         notifier = make_notifier()
-        if notifier is None or out["handoff"]:
+        if notifier is None:
             return
         s3_uri = upload["uri"] if upload and upload["files"] else None
         prefix = cfg.subject_prefix if cfg is not None else os.environ.get("BRIEF_SUBJECT_PREFIX", "")
@@ -289,15 +279,8 @@ def _from_llm_api(e: Exception) -> bool:
 
 def api_failed(e: Exception) -> int:
     print(json.dumps({"status": "llm_api_failed", "error": f"{type(e).__name__}: {str(e)[:300]}",
-                      "hint": "re-run with --llm handoff; finished stages are kept"}))
+                      "hint": "re-run the same command; finished stages are kept"}))
     return EXIT_API_FAILED
-
-
-def cmd_mark_sent(args) -> int:
-    cfg = build_config(args)
-    pipeline.mark_sent(cfg, {"transport": "gmail-connector", "status": "sent", "message_id": args.message_id})
-    print(json.dumps({"marked": pipeline.sent_marker(cfg)}))
-    return EXIT_OK
 
 
 def cmd_reset(args) -> int:
@@ -321,14 +304,11 @@ def main(argv=None) -> int:
     ap.add_argument("--to", default=os.environ.get("BRIEF_TO"), help="recipient address")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--llm", choices=["handoff", "api"], default=os.environ.get("BRIEF_LLM", "handoff"))
-    r.add_argument("--mail", choices=["outbox", "smtp", "ses"], default=os.environ.get("BRIEF_MAIL", "outbox"))
+    r.add_argument("--llm", choices=["api"], default="api", help="kept for existing commands; the model API is the only mode")
+    r.add_argument("--mail", choices=["smtp", "ses"], default=os.environ.get("BRIEF_MAIL") or None)
     r.add_argument("--dry-run", action="store_true", help="build and validate, do not deliver")
     r.add_argument("--fresh", action="store_true", help="delete today's run folder first")
     r.set_defaults(fn=cmd_run)
-    m = sub.add_parser("mark-sent")
-    m.add_argument("--message-id", default=None)
-    m.set_defaults(fn=cmd_mark_sent)
     sub.add_parser("status").set_defaults(fn=cmd_status)
     z = sub.add_parser("reset")
     z.add_argument("--from", dest="stage", required=True, choices=list(pipeline.STAGES))

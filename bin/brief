@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the brief CLI inside the Amazon Linux 2023 container, never on the host Python.
 # The run folder is mounted at the same absolute path inside the container, so every path the
-# pipeline prints (hand-off requests, outbox attachments) is valid on the host as well.
+# pipeline prints (run folder, preview, thumbnails) is valid on the host as well.
 #   bin/brief [brief args...]     e.g. bin/brief --to me@example.com run
 #   bin/brief test                run the unit tests in the container
 #   bin/brief ui-test             render the email in Chromium at phone/tablet/desktop widths;
@@ -19,7 +19,7 @@ src_hash() { (cd "$REPO" && find src pyproject.toml Dockerfile -type f -not -pat
 ensure_docker() {
   docker info >/dev/null 2>&1 && return 0
   if [[ "$(uname)" == "Darwin" ]]; then
-    open -ga Docker   # start Docker Desktop in the background (scheduled runs after a reboot)
+    open -ga Docker   # start Docker Desktop in the background when it is not running
     for _ in $(seq 1 60); do docker info >/dev/null 2>&1 && return 0; sleep 2; done
   fi
   echo '{"status": "error", "error": "Docker is not running"}' >&2
@@ -42,7 +42,7 @@ case "${1:-}" in
       -v "$REPO/artifacts/ui:/artifacts" "$IMAGE:uitest" ;;
 esac
 # Rebuild when the code changed since the image was built (a content hash stored as an image label),
-# so a scheduled run never uses a stale image.
+# so a run never uses a stale image.
 WANT="$(src_hash)"
 HAVE="$(docker image inspect -f '{{ index .Config.Labels "brief.src" }}' "$IMAGE:latest" 2>/dev/null || true)"
 if [[ "$WANT" != "$HAVE" ]]; then
@@ -51,7 +51,7 @@ if [[ "$WANT" != "$HAVE" ]]; then
 fi
 mkdir -p "$RUNS"
 ENV_ARGS=()
-for v in BRIEF_TO BRIEF_LLM BRIEF_MAIL BRIEF_MODEL BRIEF_EFFORT ANTHROPIC_API_KEY \
+for v in BRIEF_TO BRIEF_MAIL BRIEF_MODEL BRIEF_EFFORT ANTHROPIC_API_KEY \
          GEMINI_API_KEY BRIEF_LLM_PROVIDER BRIEF_GEMINI_MODELS \
          BRIEF_SMTP_HOST BRIEF_SMTP_PORT BRIEF_SMTP_USER BRIEF_SMTP_PASSWORD BRIEF_MAIL_FROM \
          BRIEF_SUBJECT_PREFIX BRIEF_S3_BUCKET BRIEF_MAX_SECONDS BRIEF_SLACK_CHANNEL SLACK_BOT_TOKEN \
