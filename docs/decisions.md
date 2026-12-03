@@ -52,4 +52,4 @@ Entry format:
 - Decided by: agent
 - Status: needs review
 - Why: issue #20 asks for run time and cost of a measured run on the current provider, and the only such run is the test run of 2026-12-03, started by hand. Waiting for a scheduled run was not taken: the issue names this run as the evidence, and a session does not start a run to obtain other figures. The run time is given as the time between start and stop of the container, because that is what was measured; the earlier sentence said "the task finished in", and how that was measured is not recorded.
-- Consequence: the README names the date, the model, the token counts and the list price behind the cost, and says that the write-up on the portfolio site reports an earlier measurement. The write-up itself is out of scope of the issue; until it is updated, the two differ.
+- Consequence: the README names the date, the kind of run, the model, the token counts and the list price behind the cost, and says that the write-up on the portfolio site reports an earlier measurement. The write-up itself is out of scope of the issue; until it is updated, the two differ.

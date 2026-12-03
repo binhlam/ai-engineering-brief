@@ -39,10 +39,9 @@ only at two fixed steps where reading is required.
 ## Results
 
 - The brief is sent every morning by the scheduled Fargate task; nothing runs between two briefs.
-- Measured on 2026-12-03 in a test run of the task on AWS, started by hand with the image and task
-  definition the schedule uses: the container ran for 1 minute 20 seconds and sent 8 stories.
-  `claude-opus-5-5` answered both model steps. 24 pages were read in full; the model step rejected
-  12 stories and the code rules dropped 2.
+- Measured on 2026-12-03 in a test run of the task on AWS, started by hand with the image the
+  schedule uses: the container ran for 1 minute 20 seconds and sent 8 stories. `claude-opus-5-5`
+  answered both model steps; the model step rejected 12 other stories and the code rules dropped 2.
 - A run costs two model requests. In that run they used 75,254 input and 4,493 output tokens
   (triage 23,066 and 1,154, compose 52,188 and 3,339), without prompt caching or batch requests. At
   the list price of Claude Opus 5.5 on that day, $4 per million input tokens and $20 per million
