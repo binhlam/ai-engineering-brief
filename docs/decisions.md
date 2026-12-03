@@ -19,7 +19,7 @@ Entry format:
 - Consequence: `src/brief/llm/anthropic_api.py` is the only adapter. A failure of one model is handled by the model order (`BRIEF_MODELS`), not by another provider.
 
 ## 2026-12-03 — The model order is the only retry policy
-- Decided by: agent, after review
+- Decided by: agent, after review; accepted by the author with the merge of pull request #16
 - Status: accepted
 - Why: with the SDK's own retries and its default timeout, one unreachable model could use up the run's time limit before the next model is tried.
 - Consequence: one request may take at most 240 seconds, SDK retries are off, and three unreachable models still fit into one run.

@@ -20,5 +20,5 @@ if printf '%s\n' "$changed" | grep -q -x 'docs/process/STATE.md'; then
   exit 0
 fi
 echo "process-check: src/ changed, but docs/process/STATE.md did not." >&2
-echo "Record the change in docs/process/STATE.md, or add the label skip-state when there is nothing to record." >&2
+echo "Record the change in docs/process/STATE.md, or add the label skip-state when there is nothing to record and re-run this job." >&2
 exit 1

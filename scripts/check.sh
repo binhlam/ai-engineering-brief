@@ -15,6 +15,14 @@ quick=0
 [ "${1:-}" = "--quick" ] && quick=1
 docker info >/dev/null 2>&1 || { echo "Docker is not running." >&2; exit 2; }
 
+# One run at a time on a machine: the images below have fixed names.
+lock="${TMPDIR:-/tmp}/ai-engineering-brief-check.lock"
+if ! mkdir "$lock" 2>/dev/null; then
+  echo "Another scripts/check.sh is running (lock: $lock). Wait for it; remove the folder only if no run is active." >&2
+  exit 3
+fi
+trap 'rmdir "$lock"' EXIT
+
 step() { printf '\n== %s\n' "$1"; }
 
 step "test image"

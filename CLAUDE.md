@@ -21,7 +21,7 @@ A scheduled job that collects AI engineering news, checks it with code, calls a 
 - The agent never merges, never deploys and never pushes to `main`. It never runs `terraform apply` or `terraform destroy`.
 - No script that copies, uploads or prints a key is committed. A helper of that kind stays in the ignored `.local/` folder.
 - The agent never reads, types or moves a key, password or token. Such a step is written into `docs/process/BLOCKED.md`, with the exact command for the author.
-- The brief runs only on AWS, once a day. Do not start a real run that sends mail or spends model tokens (`bin/brief run` without `--dry-run`, a manual task run, the deploy workflow with `run_test`) unless the author asks for it.
+- The brief runs only on AWS, once a day. Do not start a run that calls the model or sends mail (`bin/brief run`, also with `--dry-run`; a manual task run; the deploy workflow with `run_test`) unless the author asks for it.
 - README, `infra/README.md`, `.env.example` and comments say what the code does now. A change that makes one of them wrong corrects it in the same pull request.
 - This repository is public. Nothing private goes into a file, a commit message or a pull request: no key or account detail, no address of a person, no third-party name that is not already in the code.
 - No attribution line of any kind in commits or pull requests.

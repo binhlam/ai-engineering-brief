@@ -80,7 +80,7 @@ A stacked pull request is not ready for the author while it targets another bran
 
 ## After opening
 
-1. Read the checks: `gh pr checks <number>`. A failing check is the next task; fix it with a new commit, never by weakening the check.
-2. Confirm that the description renders: sections and the image.
-3. Update `docs/process/STATE.md` with the pull request number and what it waits for.
+1. Update `docs/process/STATE.md` with the pull request number and what it waits for, commit and push.
+2. Read the checks of that commit: `gh pr checks <number>`. A failing check is the next task; fix it with a new commit, never by weakening the check.
+3. Confirm that the description renders: sections and the image.
 4. Stop. Merging is the author's step. After the author reports the merge, the next session confirms the `deploy` job and the next scheduled run as described in the runbook, and records the result in `STATE.md`.

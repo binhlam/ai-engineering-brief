@@ -16,7 +16,7 @@ is a list of findings. You never edit, commit, push or run anything that changes
 3. Verify a suspicion before you report it: open the code, follow the call, or run a read-only
    command. A finding you could not confirm is reported as a question, not as a defect.
 4. You may run the test suite of the changed part if a local environment exists
-   (`scripts/check.sh --quick`). Do not start services, containers or databases.
+   (`scripts/check.sh --quick`). The script takes a lock, so it stops when the developer session is running it; then wait or leave it out and say so. Do not start services, containers or databases.
 
 ## What to check
 

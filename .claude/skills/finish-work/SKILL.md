@@ -17,7 +17,7 @@ Run it inside the issue's worktree, not in the root. All of it has to pass on th
 
 ## 2. Review
 
-Start the `code-reviewer` agent with the base and head of the change (`origin/main...HEAD`). It is read-only and has not seen the implementation discussion, which is the point.
+Start the `code-reviewer` agent with the base and head of the change (`origin/main...HEAD`). It is read-only and has not seen the implementation discussion, which is the point. If the reviewer cannot be started from this session, stop before the pull request and report; the assistant session runs the reviewer.
 
 - `blocker` and `major` findings: fix them, run step 1 again, and run the reviewer again when the fix was not trivial.
 - `minor` findings: fix them, or leave them with a reason.
@@ -37,8 +37,9 @@ Read `docs/process/pull-requests.md` before writing anything; it defines the bra
 ```bash
 git push -u origin <branch>
 gh pr create --base main --title "<what changes for a user of the system>" --body-file <file>
-gh pr checks <number>
 ```
+
+Then write the pull request's number into `docs/process/STATE.md`, commit, push, and read the checks of that last commit: `gh pr checks <number>`. The session stops on a commit whose checks it has read.
 
 The description has the sections What changes (with `Closes #N`), Before merging, Verification, Review, Docs and Visual, each filled in or stated as empty. Open the pull request page once and confirm that the image and the issue link render. No attribution line of any kind goes into a commit or a pull request.
 

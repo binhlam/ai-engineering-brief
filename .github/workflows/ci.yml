@@ -38,18 +38,30 @@ jobs:
     # A pull request that changes the pipeline code also records it in docs/process/STATE.md, so
     # the next working session can read what happened. The label "skip-state" turns the check
     # off for a change with nothing to record, such as a dependency bump.
-    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-state')
+    # The labels are read when the step runs, not from the event, so that adding the label and
+    # re-running the job is enough.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Require a STATE.md update with code changes
         env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: .github/scripts/check-state-updated.sh "$BASE_SHA" "$HEAD_SHA"
+        run: |
+          if gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name' | grep -q -x 'skip-state'; then
+            echo "process-check: label skip-state is set; nothing to check."
+            exit 0
+          fi
+          .github/scripts/check-state-updated.sh "$BASE_SHA" "$HEAD_SHA"
 
   lint:
     # Workflow files: syntax, expressions and the shell of every run step (actionlint + shellcheck).
