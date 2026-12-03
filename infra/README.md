@@ -270,6 +270,13 @@ its placeholder (or the word `UNSET`) counts as not set, and the run then stops 
 - Models are tried in order (`BRIEF_MODELS`, default `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`);
   the next one is used when a model is rate-limited, overloaded or unavailable. The run report and
   the Slack notice name the model that answered.
+- One request may take at most 240 seconds and the SDK's own retries are off, so the model list is
+  the only retry policy and three unreachable models still fit into the run's time limit.
+- Order of the change to Claude only: store the key with `set_model_key.sh` **before** the merge.
+  The released image has no other provider, so a run without a real key stops at setup (Slack
+  notice, no email). Run `terraform apply` afterwards, at a time when no deployment is running: a
+  deployment copies the latest task definition, and one that overlaps the apply could register a
+  revision that still names the deleted parameter. Revisions older than the apply cannot start.
 - The Gemini adapter and its `/ai-brief/GEMINI_API_KEY` parameter were removed. `set_model_key.sh`
   overwrites an existing Gemini parameter with `UNSET`; the next `terraform apply` deletes the
   parameter and drops it from the task definition.

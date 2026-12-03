@@ -7,6 +7,9 @@ environment so they can be tuned without code changes:
                 is rate-limited, overloaded, missing or unreachable. The model that answered
                 is recorded in the run report.
   BRIEF_EFFORT  default low  (low | medium | high | xhigh | max)
+
+The model list is the retry policy: the SDK's own retries are off and one request may take at
+most REQUEST_TIMEOUT seconds, so three unreachable models still fit into the run's time limit.
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ DEFAULT_MODELS = "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5"
 MAX_TOKENS = 16000
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 RETRY_NEXT_MODEL = {404, 408, 429, 500, 502, 503, 504, 529}
+REQUEST_TIMEOUT = 240.0   # seconds per request; the measured compose step takes well under two minutes
 
 
 def _next_model(e: Exception) -> bool:
@@ -26,16 +30,29 @@ def _next_model(e: Exception) -> bool:
     status = getattr(e, "status_code", None)
     if status is not None:
         return status in RETRY_NEXT_MODEL
-    return type(e).__name__ in ("APIConnectionError", "APITimeoutError") or isinstance(e, (OSError, TimeoutError))
+    if isinstance(e, (OSError, TimeoutError)):
+        return True
+    # APITimeoutError is a subclass of APIConnectionError; checked by name so the SDK stays optional.
+    return any(c.__name__ == "APIConnectionError" for c in type(e).__mro__)
+
+
+def configured_models(env=None) -> list[str]:
+    env = os.environ if env is None else env
+    if env.get("BRIEF_MODEL") and not env.get("BRIEF_MODELS"):
+        raise SystemExit("error: BRIEF_MODEL was replaced by BRIEF_MODELS (an ordered, comma-separated list)")
+    models = [m.strip() for m in env.get("BRIEF_MODELS", DEFAULT_MODELS).split(",") if m.strip()]
+    if not models:
+        raise SystemExit("error: BRIEF_MODELS names no model")
+    return models
 
 
 class AnthropicLLM:
     def __init__(self, client=None, models: list[str] | None = None, effort: str | None = None):
         if client is None:
             import anthropic  # imported here so local runs do not need the package
-            client = anthropic.Anthropic()
+            client = anthropic.Anthropic(timeout=REQUEST_TIMEOUT, max_retries=0)
         self.client = client
-        self.models = models or [m.strip() for m in os.environ.get("BRIEF_MODELS", DEFAULT_MODELS).split(",") if m.strip()]
+        self.models = models or configured_models()
         self.effort = effort or os.environ.get("BRIEF_EFFORT", "low")
 
     def complete_json(self, req: LLMRequest) -> LLMResult:

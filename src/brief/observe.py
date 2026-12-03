@@ -10,7 +10,7 @@ What leaves the machine is decided here:
   versions, the release id (BRIEF_RELEASE / GITHUB_SHA) when the environment has one;
 - code stages: counts and statuses only (items collected, pages read, stories accepted, reasons a
   story was dropped by code, validation result, delivery status and transport);
-- model calls: model, adapter, prompt version, token usage, failed providers and models, and, with
+- model calls: model, adapter, prompt version, token usage, the models that failed before the answer, and, with
   LANGFUSE_CAPTURE_CONTENT=true (the default), the model INPUT (system prompt and the JSON the
   code built from public news pages) and its OUTPUT. The brief processes public news text only,
   so this is acceptable here and it is what shows why a story was chosen. With `false`: usage and

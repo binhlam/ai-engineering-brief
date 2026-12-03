@@ -79,6 +79,51 @@ def test_api_adapter_stops_when_every_model_fails_or_the_request_is_rejected():
     assert client.calls == ["a"]
 
 
+class APIConnectionError(Exception):
+    """Same name as the SDK's connection error; the adapter matches the class and its subclasses."""
+
+
+class APITimeoutError(APIConnectionError):
+    pass
+
+
+@pytest.mark.parametrize("error", [APITimeoutError(), APIConnectionError(), TimeoutError(), ConnectionResetError()])
+def test_api_adapter_moves_on_when_a_model_cannot_be_reached(error):
+    client = FakeClient(json.dumps(GOOD), errors=[error])
+    res = AnthropicLLM(client=client, models=["a", "b"]).complete_json(REQ)
+    assert client.calls == ["a", "b"] and res.usage["failed_models"][0]["model"] == "a"
+
+
+def test_the_sdk_timeout_error_counts_as_unreachable():
+    anthropic = pytest.importorskip("anthropic")
+    import httpx2
+    error = anthropic.APITimeoutError(request=httpx2.Request("POST", "https://api.anthropic.com/v1/messages"))
+    client = FakeClient(json.dumps(GOOD), errors=[error])
+    assert AnthropicLLM(client=client, models=["a", "b"]).complete_json(REQ).usage["model"] == "claude-test"
+    assert client.calls == ["a", "b"]
+
+
+def test_the_real_client_has_a_bounded_timeout_and_no_hidden_retries(monkeypatch):
+    anthropic = pytest.importorskip("anthropic")
+    from brief.llm.anthropic_api import REQUEST_TIMEOUT
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fixture-key")
+    client = AnthropicLLM().client
+    assert isinstance(client, anthropic.Anthropic) and client.max_retries == 0
+    assert client.timeout == REQUEST_TIMEOUT
+    # three unreachable models for each of the two model steps still fit into the cloud run limit
+    from brief.cli import DEFAULT_MAX_SECONDS_CLOUD
+    assert 2 * 3 * REQUEST_TIMEOUT < DEFAULT_MAX_SECONDS_CLOUD
+
+
+def test_model_list_settings_are_checked(monkeypatch):
+    from brief.llm.anthropic_api import configured_models
+    assert configured_models({"BRIEF_MODELS": " a , b "}) == ["a", "b"]
+    with pytest.raises(SystemExit, match="names no model"):
+        configured_models({"BRIEF_MODELS": " , "})
+    with pytest.raises(SystemExit, match="replaced by BRIEF_MODELS"):
+        configured_models({"BRIEF_MODEL": "claude-haiku-5-5"})
+
+
 @pytest.mark.parametrize("text,stop,match", [
     ("", "refusal", "refused"),
     ("{", "max_tokens", "max_tokens"),
