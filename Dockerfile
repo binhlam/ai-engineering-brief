@@ -9,10 +9,10 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src
 
-# Runtime image: the package plus the Claude and Gemini API clients, boto3 (SES, S3) and the
+# Runtime image: the package plus the Claude API client, boto3 (SES, S3) and the
 # Langfuse SDK (run tracing; off unless its keys are set).
 FROM base AS runtime
-RUN pip install --no-cache-dir ".[api,gemini,aws,observability]"
+RUN pip install --no-cache-dir ".[api,aws,observability]"
 USER brief
 ENTRYPOINT ["brief"]
 CMD ["--help"]

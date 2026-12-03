@@ -70,7 +70,6 @@ def time_limit(seconds: int):
         signal.signal(signal.SIGALRM, previous)
 
 
-PROVIDER_KEYS = {"anthropic": "ANTHROPIC_API_KEY", "gemini": "GEMINI_API_KEY"}   # in order of preference
 UNSET_VALUES = ("", "unset", "none", "changeme")
 
 
@@ -81,36 +80,17 @@ def key_is_set(value: str | None) -> bool:
     return v not in UNSET_VALUES and not v.startswith("placeholder")
 
 
-def api_providers(env=os.environ) -> list[str]:
-    """Providers `--llm api` will try, in order. The rule is the key: Claude when ANTHROPIC_API_KEY
-    holds a real key, then Gemini when GEMINI_API_KEY does. So moving to Claude means storing its key,
-    and nothing else; the other provider, if its key is still there, becomes the reserve.
-    BRIEF_LLM_PROVIDER=anthropic|gemini puts that provider first."""
-    available = [name for name, var in PROVIDER_KEYS.items() if key_is_set(env.get(var))]
-    forced = env.get("BRIEF_LLM_PROVIDER", "").strip().lower()
-    if forced in available:
-        available.remove(forced)
-        available.insert(0, forced)
-    if not available:
-        raise SystemExit("error: --llm api needs ANTHROPIC_API_KEY or GEMINI_API_KEY (for example in .env)")
-    return available
-
-
 def api_provider(env=os.environ) -> str:
-    return api_providers(env)[0]
-
-
-def _provider(name: str):
-    if name == "gemini":
-        from .llm.gemini_api import GeminiLLM
-        return GeminiLLM()
-    from .llm.anthropic_api import AnthropicLLM
-    return AnthropicLLM()
+    """The provider `--llm api` uses. Claude is the only adapter; it needs a real ANTHROPIC_API_KEY."""
+    if not key_is_set(env.get("ANTHROPIC_API_KEY")):
+        raise SystemExit("error: --llm api needs ANTHROPIC_API_KEY (for example in .env)")
+    return "anthropic"
 
 
 def make_llm():
-    from .llm.fallback import FallbackLLM
-    return FallbackLLM([(name, _provider(name)) for name in api_providers()])
+    api_provider()
+    from .llm.anthropic_api import AnthropicLLM
+    return AnthropicLLM()
 
 
 def make_mailer(kind: str | None):
@@ -274,7 +254,7 @@ def upload_run(cfg: pipeline.Config) -> dict | None:
 
 def _from_llm_api(e: Exception) -> bool:
     mod = type(e).__module__
-    return mod.startswith(("anthropic", "google", "httpx", "httpcore")) or isinstance(e, (OSError, TimeoutError))
+    return mod.startswith(("anthropic", "httpx", "httpcore")) or isinstance(e, (OSError, TimeoutError))
 
 
 def api_failed(e: Exception) -> int:

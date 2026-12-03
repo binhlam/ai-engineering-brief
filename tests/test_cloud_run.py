@@ -173,14 +173,14 @@ def test_cli_api_failure_still_exits_11_uploads_and_notifies(wired, capsys):
 
     class ApiDown(ScriptedLLM):
         def complete_json(self, req):
-            raise LLMOutputInvalid("triage: every Gemini model failed")
+            raise LLMOutputInvalid("triage: every Claude model failed")
 
     state["llm"] = ApiDown()
     assert run() == cli.EXIT_API_FAILED
     assert json.loads(capsys.readouterr().out)["status"] == "llm_api_failed"
     assert any(k.endswith("/report.json") for (_, k) in s3.objects)
     assert notifier.sent[0]["text"] == f"AI brief {DAY} failed at triage"
-    assert "every Gemini model failed" in body(notifier.sent[0]) and "s3://bucket/runs/" in body(notifier.sent[0])
+    assert "every Claude model failed" in body(notifier.sent[0]) and "s3://bucket/runs/" in body(notifier.sent[0])
 
     class NetworkDown(ScriptedLLM):
         def complete_json(self, req):
@@ -274,7 +274,7 @@ def test_upload_without_a_run_folder_and_setup_failure_notice(tmp_path, now, mon
     monkeypatch.delenv("BRIEF_MAX_SECONDS", raising=False)
 
     def no_key(args):
-        raise SystemExit("error: --llm api needs ANTHROPIC_API_KEY or GEMINI_API_KEY")
+        raise SystemExit("error: --llm api needs ANTHROPIC_API_KEY")
     monkeypatch.setattr(cli, "build_config", no_key)
     with pytest.raises(SystemExit):
         cli.main(["--home", str(tmp_path / "runs"), "--to", "a@b.c", "run", "--llm", "api", "--mail", "ses"])

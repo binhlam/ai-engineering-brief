@@ -224,11 +224,11 @@ def test_cli_reset(tmp_path, capsys):
 def test_cli_api_failure_exits_11(tmp_path, monkeypatch, capsys):
     from brief.llm import LLMOutputInvalid
     home = str(tmp_path / "runs")
-    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")
     monkeypatch.setattr(cli, "make_llm", lambda: None)
 
     def invalid(cfg):
-        raise LLMOutputInvalid("every Gemini model failed")
+        raise LLMOutputInvalid("every Claude model failed")
     monkeypatch.setattr(pipeline, "run", invalid)
     assert cli.main(["--home", home, "run", "--dry-run", "--llm", "api"]) == cli.EXIT_API_FAILED
     assert json.loads(capsys.readouterr().out)["status"] == "llm_api_failed"

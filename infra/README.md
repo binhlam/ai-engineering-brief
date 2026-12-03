@@ -12,7 +12,7 @@ EventBridge Scheduler  ai-brief-daily  (07:00 Europe/Berlin, DISABLED until you 
         ▼
 ECS cluster ai-brief ─ Fargate task ai-brief (arm64, 1 vCPU / 2 GB), container `brief`
         │   image   ECR ai-engineering-brief:<image_tag>
-        │   secrets SSM /ai-brief/{ANTHROPIC_API_KEY,GEMINI_API_KEY,SLACK_BOT_TOKEN,BRIEF_TO,LANGFUSE_PUBLIC_KEY,LANGFUSE_SECRET_KEY}
+        │   secrets SSM /ai-brief/{ANTHROPIC_API_KEY,SLACK_BOT_TOKEN,BRIEF_TO,LANGFUSE_PUBLIC_KEY,LANGFUSE_SECRET_KEY}
         │   logs    CloudWatch /ai-brief
         ├─► S3 ai-brief-runs-<account_id>   (runs/ 30 days, sent/ 90 days)
         └─► SES (from var.mail_from only)
@@ -22,7 +22,7 @@ GitHub Actions (main) ─► OIDC ─► role ai-brief-github-deploy ─► push
 
 ## Design notes
 
-**Public subnets, no NAT gateway.** The task needs outbound internet (feeds, Gemini, Slack,
+**Public subnets, no NAT gateway.** The task needs outbound internet (feeds, Claude API, Slack,
 ECR, SSM, SES). A NAT gateway costs roughly 35 USD a month plus traffic, which is far more than
 the task itself, so the task runs in public subnets with `assign_public_ip = true`. Its
 security group has **no ingress rule** and allows all egress, so the public IP cannot be
@@ -147,7 +147,7 @@ The values are typed into a hidden prompt and reach the CLI through stdin, so th
 echoed, nor stored in the shell history, nor visible in the process list.
 
 ```bash
-put_secret() {            # usage: put_secret GEMINI_API_KEY
+put_secret() {            # usage: put_secret ANTHROPIC_API_KEY
   local value
   read -rs "value?Value for /ai-brief/$1: "      # zsh; in bash: read -rsp "Value: " value
   echo
@@ -157,7 +157,7 @@ put_secret() {            # usage: put_secret GEMINI_API_KEY
   unset value
 }
 
-put_secret GEMINI_API_KEY
+put_secret ANTHROPIC_API_KEY
 put_secret SLACK_BOT_TOKEN
 put_secret BRIEF_TO          # recipient address
 ```
@@ -259,13 +259,18 @@ bucket is not managed here; delete it by hand (all versions) only when nothing e
 | `outputs.tf` | Outputs, including `run_task_command` |
 | `tests/plan.tftest.hcl` | Offline tests of the variable logic with a mocked provider |
 
-## Switching the model provider (Gemini ↔ Claude)
+## The model key and the model order
 
-The application picks the provider from the keys it is given: Claude when `/ai-brief/ANTHROPIC_API_KEY`
-holds a real key, otherwise Gemini; when both hold real keys Claude runs first and Gemini is the
-reserve. A parameter still holding its placeholder (or the word `UNSET`) counts as not set.
+The model steps call the Claude API with `/ai-brief/ANTHROPIC_API_KEY`. A parameter still holding
+its placeholder (or the word `UNSET`) counts as not set, and the run then stops with a clear error.
 
-- Move to Claude: `put_secret ANTHROPIC_API_KEY` — nothing else. The next task start reads it.
-- Back to Gemini only: store `UNSET` in `/ai-brief/ANTHROPIC_API_KEY`.
-- No image build, no Terraform apply and no task definition change is involved. The run report and
-  the Slack notice name the provider and model that answered.
+- Set or rotate the key: `put_secret ANTHROPIC_API_KEY`, or `infra/set_model_key.sh <env-file>` to
+  copy it from a local env file. The next task start reads it; no image build, no Terraform apply
+  and no task definition change is involved.
+- Models are tried in order (`BRIEF_MODELS`, default `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`);
+  the next one is used when a model is rate-limited, overloaded or unavailable. The run report and
+  the Slack notice name the model that answered.
+- The Gemini adapter and its `/ai-brief/GEMINI_API_KEY` parameter were removed. `set_model_key.sh`
+  overwrites an existing Gemini parameter with `UNSET`; the next `terraform apply` deletes the
+  parameter and drops it from the task definition.
+

@@ -1,9 +1,12 @@
 """Cloud adapter: one Claude API request per task, with structured output (JSON schema).
 
-Needs `pip install anthropic` and ANTHROPIC_API_KEY. Model and effort come from the
+Needs `pip install anthropic` and ANTHROPIC_API_KEY. Models and effort come from the
 environment so they can be tuned without code changes:
-  BRIEF_MODEL   default claude-opus-5-5 (claude-sonnet-5-5 / claude-haiku-5-5 are cheaper)
-  BRIEF_EFFORT  default low  (low | medium | high)
+  BRIEF_MODELS  default "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5": the reasoning
+                model first, then cheaper fallbacks in order. The next model is used when one
+                is rate-limited, overloaded, missing or unreachable. The model that answered
+                is recorded in the run report.
+  BRIEF_EFFORT  default low  (low | medium | high | xhigh | max)
 """
 from __future__ import annotations
 
@@ -12,31 +15,62 @@ import os
 
 from . import LLMOutputInvalid, LLMRequest, LLMResult, validate
 
-DEFAULT_MODEL = "claude-opus-5-5"
+DEFAULT_MODELS = "claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5"
 MAX_TOKENS = 16000
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+RETRY_NEXT_MODEL = {404, 408, 429, 500, 502, 503, 504, 529}
+
+
+def _next_model(e: Exception) -> bool:
+    """A failure of this model or of the connection, not of the request itself."""
+    status = getattr(e, "status_code", None)
+    if status is not None:
+        return status in RETRY_NEXT_MODEL
+    return type(e).__name__ in ("APIConnectionError", "APITimeoutError") or isinstance(e, (OSError, TimeoutError))
 
 
 class AnthropicLLM:
-    def __init__(self, client=None, model: str | None = None, effort: str | None = None):
+    def __init__(self, client=None, models: list[str] | None = None, effort: str | None = None):
         if client is None:
             import anthropic  # imported here so local runs do not need the package
             client = anthropic.Anthropic()
         self.client = client
-        self.model = model or os.environ.get("BRIEF_MODEL", DEFAULT_MODEL)
+        self.models = models or [m.strip() for m in os.environ.get("BRIEF_MODELS", DEFAULT_MODELS).split(",") if m.strip()]
         self.effort = effort or os.environ.get("BRIEF_EFFORT", "low")
 
     def complete_json(self, req: LLMRequest) -> LLMResult:
-        response = self.client.beta.messages.create(
-            model=self.model,
+        last_error, failed = None, []
+        for model in self.models:
+            try:
+                response = self._request(req, model)
+            except Exception as e:  # noqa: BLE001 - the SDK raises APIStatusError with a status_code
+                if _next_model(e):
+                    last_error = e
+                    failed.append({"model": model, "error": str(getattr(e, "status_code", None) or type(e).__name__)})
+                    continue
+                raise
+            result = self._result(req, model, response)
+            if failed:
+                result.usage["failed_models"] = failed   # unavailable before this one answered
+            return result
+        raise LLMOutputInvalid(f"{req.task}: every Claude model failed ({self.models}): {last_error}")
+
+    def _request(self, req: LLMRequest, model: str):
+        params = dict(
+            model=model,
             max_tokens=MAX_TOKENS,
             system=req.system,
             messages=[{"role": "user", "content": req.user}],
             output_config={"effort": self.effort,
                            "format": {"type": "json_schema", "schema": req.schema}},
-            betas=[FALLBACK_BETA],
-            fallbacks="default",   # a refused request is retried on a fallback model server-side
         )
+        if not model.startswith("claude-haiku"):   # Haiku has no server-side fallback
+            # a refused request is retried on a fallback model server-side
+            params.update(betas=[FALLBACK_BETA], fallbacks="default")
+        return self.client.beta.messages.create(**params)
+
+    @staticmethod
+    def _result(req: LLMRequest, model: str, response) -> LLMResult:
         if response.stop_reason == "refusal":
             raise LLMOutputInvalid(f"{req.task}: the model refused ({getattr(response, 'stop_details', None)})")
         if response.stop_reason == "max_tokens":
@@ -47,7 +81,7 @@ class AnthropicLLM:
         except json.JSONDecodeError as e:
             raise LLMOutputInvalid(f"{req.task}: answer is not JSON: {e}") from None
         u = response.usage
-        usage = {"adapter": "anthropic", "prompt_version": req.version, "model": getattr(response, "model", self.model),
+        usage = {"adapter": "anthropic", "prompt_version": req.version, "model": getattr(response, "model", None) or model,
                  "input_tokens": u.input_tokens, "output_tokens": u.output_tokens}
         for key in ("cache_read_input_tokens", "cache_creation_input_tokens"):   # only with prompt caching
             if isinstance(getattr(u, key, None), int) and getattr(u, key):

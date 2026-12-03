@@ -59,22 +59,14 @@ def clip_json(data: Any, cap: int = CONTENT_CAP) -> Any:
 
 
 def usage_details(usage: dict) -> dict[str, int]:
-    """The adapters' usage record as Langfuse's non-overlapping buckets.
+    """The adapter's usage record as Langfuse's non-overlapping buckets.
 
-    Gemini: the prompt count includes cached tokens and the adapter's output count includes
-    thinking tokens, so both are moved out and reported on their own (as the Portfolio backend
-    does). Claude: input and output are already exclusive; cache reads and writes are added
-    under Anthropic's own names when the API reported any."""
+    Claude reports uncached input and output on their own (output includes thinking tokens);
+    cache reads and writes are added under Anthropic's own names when the API reported any."""
     total_in, total_out = int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0)
     if not (total_in or total_out):
         return {}
-    cached = min(int(usage.get("cached_input_tokens") or 0), total_in)
-    thinking = min(int(usage.get("thinking_tokens") or 0), total_out)
-    details = {"input": total_in - cached, "output": total_out - thinking}
-    if "cached_input_tokens" in usage:
-        details["input_cached_tokens"] = cached
-    if "thinking_tokens" in usage:
-        details["output_reasoning_tokens"] = thinking
+    details = {"input": total_in, "output": total_out}
     for key in ("cache_read_input_tokens", "cache_creation_input_tokens"):
         if usage.get(key):
             details[key] = int(usage[key])
@@ -107,7 +99,7 @@ class _SafeObservation:
     def record(self, result: Any) -> None:
         """The answer of a model call: model, usage and what failed before it answered."""
         usage = dict(getattr(result, "usage", None) or {})
-        metadata = {k: usage[k] for k in ("adapter", "prompt_version", "failed_providers", "failed_models") if usage.get(k)}
+        metadata = {k: usage[k] for k in ("adapter", "prompt_version", "failed_models") if usage.get(k)}
         fields: dict[str, Any] = {"metadata": metadata}
         if usage.get("model"):
             fields["model"] = usage["model"]
