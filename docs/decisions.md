@@ -47,3 +47,9 @@ Entry format:
 - Status: needs review
 - Why: nothing serves requests, so a release can only be confirmed by the deploy job and by the next scheduled run, which may be a day away. Waiting for the run before removing a worktree would keep finished work around and block the limit of two.
 - Consequence: `start-session` removes the worktree once the deploy job succeeded and records the scheduled run separately when it has happened.
+
+## 2026-12-03 — The README states the figures of the first test run on Claude and no longer those of the write-up
+- Decided by: agent
+- Status: needs review
+- Why: issue #20 asks for run time and cost of a measured run on the current provider, and the only such run is the test run of 2026-12-03, started by hand. Waiting for a scheduled run was not taken: the issue names this run as the evidence, and a session does not start a run to obtain other figures. The run time is given as the time between start and stop of the container, because that is what was measured; the earlier sentence said "the task finished in", and how that was measured is not recorded.
+- Consequence: the README names the date, the kind of run, the model, the token counts and the list price behind the cost, and says that the write-up on the portfolio site reports an earlier measurement. The write-up itself is out of scope of the issue; until it is updated, the two differ.

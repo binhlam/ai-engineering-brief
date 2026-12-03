@@ -39,10 +39,16 @@ only at two fixed steps where reading is required.
 ## Results
 
 - The brief is sent every morning by the scheduled Fargate task; nothing runs between two briefs.
-- In the measured run described in the write-up, the task finished in 1 minute 54 seconds and sent
-  12 stories, after the model step and the code rules had rejected the rest of 25 pages read in full.
-- A run costs two model requests, about $0.31 at list prices for that run. The Fargate task itself is
-  estimated at well under one euro a month.
+- Measured on 2026-12-03 in a test run of the task on AWS, started by hand with the image the
+  schedule uses: the container ran for 1 minute 20 seconds and sent 8 stories. `claude-opus-5-5`
+  answered both model steps; the model step rejected 12 other stories and the code rules dropped 2.
+- A run costs two model requests. In that run they used 75,254 input and 4,493 output tokens
+  (triage 23,066 and 1,154, compose 52,188 and 3,339), without prompt caching or batch requests. At
+  the list price of Claude Opus 5.5 on that day, $4 per million input tokens and $20 per million
+  output tokens, this is $0.30 + $0.09 = about $0.39. The Fargate task itself is estimated at well
+  under one euro a month.
+- The write-up reports an earlier measurement, so its figures for run time and cost differ from
+  these.
 - A model that obeys an instruction hidden in an article still cannot put a link into the email;
   this is covered by a test with an injection fixture.
 

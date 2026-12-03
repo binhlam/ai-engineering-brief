@@ -50,7 +50,7 @@ anything other than a normal container exit or a manual stop (for example
 Note that `brief run` exits 3 for "already sent today"; with the default this raises the
 alarm. Set `ok_exit_codes = [0, 3]` if a second run on one day should stay silent.
 
-**Secrets.** Terraform creates the six SSM parameters with a placeholder and ignores later
+**Secrets.** Terraform creates the five SSM parameters with a placeholder and ignores later
 changes of the value, so real values are never in the repo or in a plan. One caveat: when
 Terraform refreshes, the provider reads the current value into the state file (marked
 sensitive). The state bucket is private, encrypted and versioned; treat read access to it as
@@ -272,12 +272,13 @@ its placeholder (or the word `UNSET`) counts as not set, and the run then stops 
   the Slack notice name the model that answered.
 - One request may take at most 240 seconds and the SDK's own retries are off, so the model list is
   the only retry policy and three unreachable models still fit into the run's time limit.
-- Order of the change to Claude only: store the key **before** the merge. The released image has
-  no other provider, so a run without a real key stops at setup (Slack notice, no email). Run
-  `terraform apply` afterwards, at a time when no deployment is running: a deployment copies the
-  latest task definition, and one that overlaps the apply could register a revision that still
-  names the deleted parameter. Revisions older than the apply cannot start.
-- The Gemini adapter and its `/ai-brief/GEMINI_API_KEY` parameter were removed. The next
-  `terraform apply` deletes the parameter and drops it from the task definition; until then its
-  value can be blanked with `put_secret GEMINI_API_KEY` and the word `UNSET`.
+- The image has no other provider, so a run without a real key stops at setup (Slack notice, no
+  email).
+- The Gemini adapter and its `/ai-brief/GEMINI_API_KEY` parameter are gone: the `terraform apply`
+  after the change to Claude deleted the parameter and dropped it from the task definition, which
+  now names the five secrets shown in the diagram at the top. A task definition revision registered
+  before that apply still names the deleted parameter and cannot start.
+- Run a `terraform apply` that changes the task definition at a time when no deployment is running:
+  a deployment copies the latest task definition, and one that overlaps the apply could register a
+  revision with the content from before the apply.
 
