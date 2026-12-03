@@ -24,7 +24,7 @@ A test run is not the scheduled run: it is started by hand, its mail is marked `
 
 | Pull request | Branch | What it does | Verified | Waits for |
 | --- | --- | --- | --- | --- |
-| (not opened yet) | `docs/run-figures-first-claude-run` | Issue #20: the README states run time and cost from the test run on the Claude API; `infra/README.md` describes the secrets after the apply; `BLOCKED.md` drops the two steps the author has done; this page records the release of #19 and the test run | Documentation only, no code or test changed. `scripts/check.sh` passed locally (fixtures; no model call, nothing on AWS). The figures are those of issue #20; no run was started to obtain others | Author: review and merge |
+| #21 | `docs/run-figures-first-claude-run` | Issue #20: the README states run time and cost from the test run on the Claude API; `infra/README.md` describes the secrets after the apply; `BLOCKED.md` drops the two steps the author has done; this page records the release of #19 and the test run | Documentation only, no code or test changed. `scripts/check.sh` passed locally (fixtures; no model call, nothing on AWS). Reviewer: `ok`, two questions and one minor finding, all three answered in the branch. The figures are those of issue #20; no run was started to obtain others | Author: review and merge |
 
 ### Next steps for the agent
 
