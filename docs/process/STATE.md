@@ -22,7 +22,9 @@ A test run is not the scheduled run: it is started by hand, its mail is marked `
 
 ### Open pull requests
 
-None.
+| Pull request | Branch | What it does | Verified | Waits for |
+| --- | --- | --- | --- | --- |
+| (not opened yet) | `docs/run-figures-first-claude-run` | Issue #20: the README states run time and cost from the test run on the Claude API; `infra/README.md` describes the secrets after the apply; `BLOCKED.md` drops the two steps the author has done; this page records the release of #19 and the test run | Documentation only, no code or test changed. `scripts/check.sh` passed locally (fixtures; no model call, nothing on AWS). The figures are those of issue #20; no run was started to obtain others | Author: review and merge |
 
 ### Next steps for the agent
 
@@ -34,4 +36,6 @@ None.
 - `pyproject.toml` names `anthropic` without a lower version bound, although the adapter needs a recent SDK.
 - An apply of Terraform registers a task definition on the image tag `latest`, which replaces the revision pinned by the pipeline until the next deployment (described in `infra/README.md`).
 - Only `claude-opus-5-5` has answered a live request. Whether the other two models of the default order accept the same request body has not been tried live.
+- The README figures come from one test run with 8 stories. A scheduled run with more stories, or one in which a later model of the order answers, will differ in run time and cost.
+- The write-up on the portfolio site still reports the earlier measurement; it is outside this repository and outside issue #20.
 - `scripts/check.sh` builds images under fixed names, so two sessions cannot run it at the same time.
