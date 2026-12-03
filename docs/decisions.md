@@ -1,0 +1,49 @@
+# Decisions
+
+Choices that shape this project and are not obvious from the code, each with its reason. The agent adds an entry when it chooses without the author; the author adds or confirms the others. An entry is not edited after it is accepted: a later decision gets a new entry that names the one it replaces.
+
+Entry format:
+
+```
+## <date> — <the decision in one sentence>
+- Decided by: author | agent
+- Status: accepted | needs review | replaced by <date>
+- Why: <the reason, and the option that was not taken>
+- Consequence: <what follows for the code or the work>
+```
+
+## 2026-12-03 — The Claude API is the only model provider
+- Decided by: author
+- Status: accepted
+- Why: one provider, one key and one adapter to keep correct. A second provider as a reserve was not taken: it would be code that runs only in a failure and is never exercised.
+- Consequence: `src/brief/llm/anthropic_api.py` is the only adapter. A failure of one model is handled by the model order (`BRIEF_MODELS`), not by another provider.
+
+## 2026-12-03 — The model order is the only retry policy
+- Decided by: agent, after review; accepted by the author with the merge of pull request #16
+- Status: accepted
+- Why: with the SDK's own retries and its default timeout, one unreachable model could use up the run's time limit before the next model is tried.
+- Consequence: one request may take at most 240 seconds, SDK retries are off, and three unreachable models still fit into one run.
+
+## 2026-12-03 — No script that copies, uploads or prints a key is committed
+- Decided by: author
+- Status: accepted
+- Why: the repository is public, and a helper of that kind invites use with a real key on a command line or in a log.
+- Consequence: the key is set with the `put_secret` helper described in `infra/README.md`, which asks for the value. A personal helper stays in the ignored `.local/` folder.
+
+## 2026-12-03 — Work enters as a confirmed draft and becomes an issue
+- Decided by: author
+- Status: accepted
+- Why: requests are often dictated and hold several tasks; a draft that the author confirms catches a wrong reading before work starts. A task file that grows was not taken, because the issues already hold state and history.
+- Consequence: `docs/process/README.md`, "How a task enters". `TASKS.md` is an inbox that is emptied.
+
+## 2026-12-03 — The root checkout stays on main; one worktree per issue, at most two
+- Decided by: author
+- Status: accepted
+- Why: separate folders per pull request were never removed and the root fell behind `main`. Two worktrees allow two sessions in parallel without that sprawl.
+- Consequence: `docs/process/README.md`, "Checkouts"; the skill `start-session` removes a worktree after its pull request is merged and deployed.
+
+## 2026-12-03 — The production check has two parts, and a worktree does not wait for the second
+- Decided by: agent
+- Status: needs review
+- Why: nothing serves requests, so a release can only be confirmed by the deploy job and by the next scheduled run, which may be a day away. Waiting for the run before removing a worktree would keep finished work around and block the limit of two.
+- Consequence: `start-session` removes the worktree once the deploy job succeeded and records the scheduled run separately when it has happened.
