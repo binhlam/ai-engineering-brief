@@ -4,7 +4,7 @@ How a branch, its commits and its pull request are written in this repository. `
 
 ## Branch
 
-One branch per change, cut from `origin/main`: `<kind>/<short-description>` in lowercase with hyphens. The kinds in use are `feat`, `fix`, `docs` and `chore`, for example `fix/thumbnail-fallback`. A branch that depends on an unmerged one is cut from that branch, and its pull request targets that branch (see "Stacked pull requests").
+One branch per issue, cut from `origin/main` in its own worktree ([README.md](README.md), "Checkouts"): `<kind>/<short-description>` in lowercase with hyphens. The kinds in use are `feat`, `fix`, `docs` and `chore`, for example `fix/thumbnail-fallback`. A branch that depends on an unmerged one is cut from that branch, and its pull request targets that branch (see "Stacked pull requests").
 
 ## Commits
 
@@ -26,7 +26,7 @@ Write the description to a file and pass it with `--body-file`. Use these sectio
 ## What changes
 
 Two to five sentences: what is different after the merge, and why it was needed.
-Then a short list of the main parts when the change has several.
+`Closes #N` for the issue. Then a short list of the main parts when the change has several.
 
 ## Before merging
 
@@ -75,6 +75,8 @@ Rules for the content:
 ## Stacked pull requests
 
 A pull request that depends on an unmerged one targets that branch and says in its first paragraph which one has to be merged first. When the lower branch gets new commits, merge it into the upper branch and push.
+
+A stacked pull request is not ready for the author while it targets another branch. As soon as the lower pull request is merged, change the base to `main` (`gh pr edit <number> --base main`), merge `origin/main` into the branch and push, so that the checks run against `main`. A pull request that is merged into a branch which was itself already merged shows as "merged" on GitHub, but its commits never reach `main`; this happened once in this repository and needed a second pull request.
 
 ## After opening
 

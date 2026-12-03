@@ -53,8 +53,9 @@ explains the design decisions, the AWS architecture, the CI/CD pipeline, the Lan
 cost comparison. In this repository, `.env.example` lists the settings and `infra/README.md` covers
 the AWS setup. `bin/brief build`, `bin/brief test` and `bin/brief run --llm api --dry-run` run
 everything locally in the same container image as on AWS. `CLAUDE.md` holds the rules for changes,
-`docs/runbook.md` the commands to check, release and roll back, and `scripts/check.sh` runs the CI
-checks on a local machine.
+`docs/process/` how a task goes from a request to a merged pull request, `docs/runbook.md` the
+commands to check, release and roll back, and `scripts/check.sh` runs the CI checks on a local
+machine.
 
 ## License
 

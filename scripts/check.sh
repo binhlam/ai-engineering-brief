@@ -31,7 +31,8 @@ fi
 step "workflow lint"
 docker run --rm -v "$root:/repo" --workdir /repo rhysd/actionlint:1.7.7 -color
 bash -n .github/scripts/notify-slack.sh
-for script in bin/brief infra/*.sh scripts/*.sh; do bash -n "$script"; done
+bash -n .github/scripts/check-state-updated.sh
+for script in bin/brief scripts/*.sh; do bash -n "$script"; done
 
 step "prompt versions and guard tests"
 docker run --rm ai-engineering-brief:test python -c "from brief import prompts; [print(prompts.load(t)[2]) for t in prompts.SCHEMAS]"

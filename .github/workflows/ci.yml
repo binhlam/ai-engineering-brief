@@ -34,6 +34,23 @@ jobs:
           COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: .github/scripts/notify-slack.sh ci-started
 
+  process-check:
+    # A pull request that changes the pipeline code also records it in docs/process/STATE.md, so
+    # the next working session can read what happened. The label "skip-state" turns the check
+    # off for a change with nothing to record, such as a dependency bump.
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-state')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require a STATE.md update with code changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: .github/scripts/check-state-updated.sh "$BASE_SHA" "$HEAD_SHA"
+
   lint:
     # Workflow files: syntax, expressions and the shell of every run step (actionlint + shellcheck).
     runs-on: ubuntu-latest
@@ -44,6 +61,8 @@ jobs:
         run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.7 -color
       - name: Notification script syntax
         run: bash -n .github/scripts/notify-slack.sh
+      - name: Process check script syntax
+        run: bash -n .github/scripts/check-state-updated.sh
 
   test:
     # Unit, injection and pipeline tests in the same Amazon Linux 2023 image used in production.

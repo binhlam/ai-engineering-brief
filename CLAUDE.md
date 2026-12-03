@@ -13,11 +13,14 @@ A scheduled job that collects AI engineering news, checks it with code, calls a 
 
 ## Rules for the work
 
-- Start by reading `docs/process/STATE.md` and the open pull requests (`gh pr list`). End by updating `STATE.md`.
+- Work follows [docs/process/README.md](docs/process/README.md). Start a session with the skill `start-session` and close a piece of work with `finish-work`; state is read from `docs/process/STATE.md` and GitHub, not from an earlier conversation.
+- A new request is first restated as a draft of work items and confirmed by the author; the confirmed items become GitHub issues labeled `agent-ready`. Only such issues are worked on. `TASKS.md` is a hand-written inbox that the next session files and empties; an agent's own suggestions get the label `agent-proposed` and wait.
+- The developer role for one issue is defined in `.claude/agents/developer.md`. One branch and one pull request per issue, with `Closes #N`, built in its own worktree under `.worktrees/`; the root checkout stays on `main` and clean. At most two pull requests and two worktrees are open.
+- A choice made without the author is recorded in `docs/decisions.md` with status `needs review`. A pull request that changes `src/` updates `docs/process/STATE.md`; CI checks this.
 - Before a pull request: `scripts/check.sh` passes, and the `code-reviewer` agent has reviewed the diff. The pull request is written as [docs/process/pull-requests.md](docs/process/pull-requests.md) describes: branch name, commit and title style, the sections of the description, the verification claims and the image.
 - The agent never merges, never deploys and never pushes to `main`. It never runs `terraform apply` or `terraform destroy`.
 - No script that copies, uploads or prints a key is committed. A helper of that kind stays in the ignored `.local/` folder.
-- The agent never reads, types or moves a key, password or token. Such a step is written into `STATE.md` under "Waits for the author", with the exact command.
+- The agent never reads, types or moves a key, password or token. Such a step is written into `docs/process/BLOCKED.md`, with the exact command for the author.
 - The brief runs only on AWS, once a day. Do not start a real run that sends mail or spends model tokens (`bin/brief run` without `--dry-run`, a manual task run, the deploy workflow with `run_test`) unless the author asks for it.
 - README, `infra/README.md`, `.env.example` and comments say what the code does now. A change that makes one of them wrong corrects it in the same pull request.
 - This repository is public. Nothing private goes into a file, a commit message or a pull request: no key or account detail, no address of a person, no third-party name that is not already in the code.

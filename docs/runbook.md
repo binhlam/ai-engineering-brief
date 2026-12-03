@@ -15,6 +15,8 @@ A dry run still calls the model twice and therefore needs `ANTHROPIC_API_KEY` in
 
 ## Check a change
 
+Run the checks inside the issue's worktree ([process/README.md](process/README.md), "Checkouts"), one run at a time on the machine: the images have fixed names.
+
 ```bash
 scripts/check.sh --quick   # unit, injection and pipeline tests with the coverage gate
 scripts/check.sh           # what CI runs: also the workflow lint, the runtime image and the email layout tests
