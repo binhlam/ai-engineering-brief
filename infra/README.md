@@ -264,20 +264,20 @@ bucket is not managed here; delete it by hand (all versions) only when nothing e
 The model steps call the Claude API with `/ai-brief/ANTHROPIC_API_KEY`. A parameter still holding
 its placeholder (or the word `UNSET`) counts as not set, and the run then stops with a clear error.
 
-- Set or rotate the key: `put_secret ANTHROPIC_API_KEY`, or `infra/set_model_key.sh <env-file>` to
-  copy it from a local env file. The next task start reads it; no image build, no Terraform apply
-  and no task definition change is involved.
+- Set or rotate the key: `put_secret ANTHROPIC_API_KEY` (section 3), which asks for the value. The
+  next task start reads it; no image build, no Terraform apply and no task definition change is
+  involved. No script that copies a key from a file is kept in this repository.
 - Models are tried in order (`BRIEF_MODELS`, default `claude-opus-5-5,claude-sonnet-5-5,claude-haiku-5-5`);
   the next one is used when a model is rate-limited, overloaded or unavailable. The run report and
   the Slack notice name the model that answered.
 - One request may take at most 240 seconds and the SDK's own retries are off, so the model list is
   the only retry policy and three unreachable models still fit into the run's time limit.
-- Order of the change to Claude only: store the key with `set_model_key.sh` **before** the merge.
-  The released image has no other provider, so a run without a real key stops at setup (Slack
-  notice, no email). Run `terraform apply` afterwards, at a time when no deployment is running: a
-  deployment copies the latest task definition, and one that overlaps the apply could register a
-  revision that still names the deleted parameter. Revisions older than the apply cannot start.
-- The Gemini adapter and its `/ai-brief/GEMINI_API_KEY` parameter were removed. `set_model_key.sh`
-  overwrites an existing Gemini parameter with `UNSET`; the next `terraform apply` deletes the
-  parameter and drops it from the task definition.
+- Order of the change to Claude only: store the key **before** the merge. The released image has
+  no other provider, so a run without a real key stops at setup (Slack notice, no email). Run
+  `terraform apply` afterwards, at a time when no deployment is running: a deployment copies the
+  latest task definition, and one that overlaps the apply could register a revision that still
+  names the deleted parameter. Revisions older than the apply cannot start.
+- The Gemini adapter and its `/ai-brief/GEMINI_API_KEY` parameter were removed. The next
+  `terraform apply` deletes the parameter and drops it from the task definition; until then its
+  value can be blanked with `put_secret GEMINI_API_KEY` and the word `UNSET`.
 
