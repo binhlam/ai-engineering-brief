@@ -44,20 +44,20 @@ Revert the pull request and merge the revert; the pipeline registers a revision 
 
 ## The model key
 
-The task reads `/ai-brief/ANTHROPIC_API_KEY` from Parameter Store at every start. To set or rotate it, the author runs, with AWS credentials:
+The task reads `/ai-brief/ANTHROPIC_API_KEY` from Parameter Store at every start. To set or rotate it, the author uses the `put_secret` helper from `infra/README.md`, section 3, with AWS credentials; it asks for the value, so the key is in no command line and no shell history:
 
 ```bash
-infra/set_model_key.sh <env-file>
+put_secret ANTHROPIC_API_KEY
 ```
 
-No build and no deployment is needed; the next run uses the new key. The model order is `BRIEF_MODELS`; see "The model key and the model order" in `infra/README.md`.
+No build and no deployment is needed; the next run uses the new key. No script that copies a key from a file is kept in this repository. The model order is `BRIEF_MODELS`; see "The model key and the model order" in `infra/README.md`.
 
 ## Common failures
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
 | No email in the morning, Slack reports a failed run | Named in the Slack notice and in the task log | `aws logs tail /ai-brief --region eu-central-1 --since 2h`; fix the cause. The next scheduled run sends the brief |
-| Run stops with "needs ANTHROPIC_API_KEY" or "not set" | The parameter holds its placeholder or `UNSET` | Author runs `infra/set_model_key.sh` |
+| Run stops with "needs ANTHROPIC_API_KEY" or "not set" | The parameter holds its placeholder or `UNSET` | Author runs `put_secret ANTHROPIC_API_KEY` |
 | Run report lists `failed_models` | A model was rate-limited, overloaded or unavailable and the next one answered | Nothing, unless it repeats daily; then check the model ids in `BRIEF_MODELS` |
 | Email refused by the validator | A layout or content rule failed | Read the validator's message in the log; fix the renderer or the data, not the rule |
 | `deploy` skipped | `AWS_DEPLOY_ROLE_ARN` is not set | See `infra/README.md` |

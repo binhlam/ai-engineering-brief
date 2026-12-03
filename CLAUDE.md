@@ -16,6 +16,7 @@ A scheduled job that collects AI engineering news, checks it with code, calls a 
 - Start by reading `docs/process/STATE.md` and the open pull requests (`gh pr list`). End by updating `STATE.md`.
 - Before a pull request: `scripts/check.sh` passes, and the `code-reviewer` agent has reviewed the diff. The verdict and how each finding was handled go into the description.
 - The agent never merges, never deploys and never pushes to `main`. It never runs `terraform apply` or `terraform destroy`.
+- No script that copies, uploads or prints a key is committed. A helper of that kind stays in the ignored `.local/` folder.
 - The agent never reads, types or moves a key, password or token. Such a step is written into `STATE.md` under "Waits for the author", with the exact command.
 - The brief runs only on AWS, once a day. Do not start a real run that sends mail or spends model tokens (`bin/brief run` without `--dry-run`, a manual task run, the deploy workflow with `run_test`) unless the author asks for it.
 - README, `infra/README.md`, `.env.example` and comments say what the code does now. A change that makes one of them wrong corrects it in the same pull request.
