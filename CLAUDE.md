@@ -14,7 +14,7 @@ A scheduled job that collects AI engineering news, checks it with code, calls a 
 ## Rules for the work
 
 - Start by reading `docs/process/STATE.md` and the open pull requests (`gh pr list`). End by updating `STATE.md`.
-- Before a pull request: `scripts/check.sh` passes, and the `code-reviewer` agent has reviewed the diff. The verdict and how each finding was handled go into the description.
+- Before a pull request: `scripts/check.sh` passes, and the `code-reviewer` agent has reviewed the diff. The pull request is written as [docs/process/pull-requests.md](docs/process/pull-requests.md) describes: branch name, commit and title style, the sections of the description, the verification claims and the image.
 - The agent never merges, never deploys and never pushes to `main`. It never runs `terraform apply` or `terraform destroy`.
 - No script that copies, uploads or prints a key is committed. A helper of that kind stays in the ignored `.local/` folder.
 - The agent never reads, types or moves a key, password or token. Such a step is written into `STATE.md` under "Waits for the author", with the exact command.
