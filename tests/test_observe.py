@@ -12,11 +12,10 @@ import pytest
 from brief import cli, notify, observe, pipeline
 from brief.llm import LLMOutputInvalid, LLMRequest, LLMResult
 from brief.llm.anthropic_api import AnthropicLLM
-from brief.llm.gemini_api import GeminiLLM
 from brief.prompts import schemas
 
 from .test_cloud_run import DAY, body, wired  # noqa: F401 - `wired` is a fixture
-from .test_llm import GOOD, FakeClient, FakeGemini, GeminiError
+from .test_llm import GOOD, ApiError, FakeClient
 from .test_pipeline import N, ScriptedLLM, make_cfg
 
 TRACE_ID = "0af7651916cd43dd8448eb211c80319c"
@@ -88,21 +87,20 @@ def observer(client=None, **kw):
     return observe.Observer(client, propagate=client.propagate, **kw)
 
 
-class GeminiLikeLLM(ScriptedLLM):
-    """The scripted model with the usage record of the Gemini adapter."""
+class ClaudeLikeLLM(ScriptedLLM):
+    """The scripted model with the usage record of the Claude adapter."""
 
     def complete_json(self, req):
         res = super().complete_json(req)
-        res.usage = {"adapter": "gemini", "prompt_version": req.version, "model": "gemini-test",
-                     "input_tokens": 900, "output_tokens": 250, "thinking_tokens": 50, "cached_input_tokens": 100}
+        res.usage = {"adapter": "anthropic", "prompt_version": req.version, "model": "claude-test",
+                     "input_tokens": 800, "output_tokens": 250, "cache_read_input_tokens": 100}
         if req.task == "compose":
-            res.usage["failed_providers"] = [{"provider": "anthropic", "error": "RuntimeError: 401"}]
-            res.usage["failed_models"] = [{"model": "gemini-busy", "code": 429}]
+            res.usage["failed_models"] = [{"model": "claude-busy", "error": "429"}]
         return res
 
 
 def traced_cfg(tmp_path, now, llm=None, client=None, **kw):
-    cfg = make_cfg(tmp_path, now, llm or GeminiLikeLLM(), **{k: kw.pop(k) for k in ("mailer", "dry_run") if k in kw})
+    cfg = make_cfg(tmp_path, now, llm or ClaudeLikeLLM(), **{k: kw.pop(k) for k in ("mailer", "dry_run") if k in kw})
     cfg.observer = observer(client, **kw)
     return cfg, cfg.observer.client
 
@@ -191,13 +189,11 @@ def test_full_run_is_one_trace_with_stage_spans_generations_and_scores(tmp_path,
     assert root.child("deliver").state["output"] == {"status": "ready", "transport": "capture"}
 
     triage = root.child("triage").state
-    assert triage["model"] == "gemini-test"
-    assert triage["usage_details"] == {"input": 800, "input_cached_tokens": 100, "output": 200,
-                                       "output_reasoning_tokens": 50}
-    assert triage["metadata"] == {"adapter": "gemini", "prompt_version": report["prompt_versions"]["triage"]}
+    assert triage["model"] == "claude-test"
+    assert triage["usage_details"] == {"input": 800, "output": 250, "cache_read_input_tokens": 100}
+    assert triage["metadata"] == {"adapter": "anthropic", "prompt_version": report["prompt_versions"]["triage"]}
     compose = root.child("compose").state
-    assert compose["metadata"]["failed_providers"] == [{"provider": "anthropic", "error": "RuntimeError: 401"}]
-    assert compose["metadata"]["failed_models"] == [{"model": "gemini-busy", "code": 429}]
+    assert compose["metadata"]["failed_models"] == [{"model": "claude-busy", "error": "429"}]
 
     assert {s["name"]: s["value"] for s in root.scores} == {
         "stories_accepted": float(N), "dropped_by_code": 0.0, "rejected_by_model": 0.0, "validation_ok": 1.0}
@@ -248,12 +244,12 @@ def test_content_capture_off_sends_usage_and_metadata_only(tmp_path, now):
     for name in ("triage", "compose"):
         state = client.roots[0].child(name).state
         assert "input" not in state and "output" not in state
-        assert state["usage_details"]["input"] == 800 and state["model"] == "gemini-test"
+        assert state["usage_details"]["input"] == 800 and state["model"] == "claude-test"
     assert client.roots[0].child("collect").state["output"]["collected"] == N   # counts are still sent
 
 
 def test_recipient_and_environment_never_reach_the_trace(tmp_path, now, monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "secret-gemini-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "secret-claude-key")
     monkeypatch.setenv("SLACK_BOT_TOKEN", "xoxb-secret")
 
     class Refuses:
@@ -266,7 +262,7 @@ def test_recipient_and_environment_never_reach_the_trace(tmp_path, now, monkeypa
     root = client.roots[0]
     sent = json.dumps([client.propagated, root.kwargs, root.updates, root.scores,
                        [(c.kwargs, c.updates) for c in root.children]], default=str)
-    assert "me@example.com" not in sent and "secret-gemini-key" not in sent and "xoxb-secret" not in sent
+    assert "me@example.com" not in sent and "secret-claude-key" not in sent and "xoxb-secret" not in sent
     assert root.child("deliver").state["status_message"] == "OSError: 550 mailbox [redacted] unavailable"
     assert root.state["level"] == "ERROR" and root.state["metadata"] == {"failed_stage": "deliver"}
     assert root.state["output"]["status"] == "failed" and root.ended == 1
@@ -296,12 +292,6 @@ def test_large_input_is_cut_not_refused(monkeypatch):
 def test_usage_details_buckets():
     assert observe.usage_details({}) == {}
     assert observe.usage_details({"input_tokens": 10}) == {"input": 10, "output": 0}
-    assert observe.usage_details({"input_tokens": 900, "output_tokens": 250, "thinking_tokens": 50,
-                                  "cached_input_tokens": 0}) == {
-        "input": 900, "input_cached_tokens": 0, "output": 200, "output_reasoning_tokens": 50}
-    assert observe.usage_details({"input_tokens": 5, "output_tokens": 3, "thinking_tokens": 9,
-                                  "cached_input_tokens": 9}) == {
-        "input": 0, "input_cached_tokens": 5, "output": 0, "output_reasoning_tokens": 3}
     assert observe.usage_details({"input_tokens": 1200, "output_tokens": 300, "cache_read_input_tokens": 40,
                                   "cache_creation_input_tokens": 0}) == {
         "input": 1200, "output": 300, "cache_read_input_tokens": 40}
@@ -309,15 +299,14 @@ def test_usage_details_buckets():
 
 def test_adapters_report_what_the_mapping_needs():
     req = LLMRequest("triage", "system text", '{"x": 1}', schemas.TRIAGE)
-    client = FakeGemini([GeminiError(429), GeminiError(503), (json.dumps(GOOD), "STOP")])
-    usage = GeminiLLM(client=client, models=["a", "b", "c"]).complete_json(req).usage
-    assert usage["failed_models"] == [{"model": "a", "code": 429}, {"model": "b", "code": 503}]
-    assert observe.usage_details(usage) == {"input": 900, "input_cached_tokens": 0, "output": 200,
-                                            "output_reasoning_tokens": 50}
+    busy = FakeClient(json.dumps(GOOD), errors=[ApiError(429), ApiError(503)])
+    usage = AnthropicLLM(client=busy, models=["a", "b", "c"]).complete_json(req).usage
+    assert usage["failed_models"] == [{"model": "a", "error": "429"}, {"model": "b", "error": "503"}]
+    assert observe.usage_details(usage) == {"input": 1200, "output": 300}
     claude = FakeClient(json.dumps(GOOD))
     claude.response.usage = SimpleNamespace(input_tokens=1200, output_tokens=300, cache_read_input_tokens=40,
                                             cache_creation_input_tokens=0)
-    usage = AnthropicLLM(client=claude, model="m").complete_json(req).usage
+    usage = AnthropicLLM(client=claude, models=["m"]).complete_json(req).usage
     assert usage["cache_read_input_tokens"] == 40 and "cache_creation_input_tokens" not in usage
     assert observe.usage_details(usage) == {"input": 1200, "output": 300, "cache_read_input_tokens": 40}
 
@@ -452,7 +441,7 @@ def test_trace_without_an_id_or_a_url(tmp_path, now):
 
 
 def test_validation_failure_is_a_warning_with_a_zero_score(tmp_path, now):
-    class TooFew(GeminiLikeLLM):
+    class TooFew(ClaudeLikeLLM):
         def complete_json(self, req):
             res = super().complete_json(req)
             if req.task == "compose":
@@ -479,7 +468,7 @@ def traced(wired, monkeypatch):  # noqa: F811
 
 def test_cli_success_flushes_and_links_the_trace(traced, tmp_path):
     run, s3, notifier, state, client = traced
-    state["llm"] = GeminiLikeLLM()
+    state["llm"] = ClaudeLikeLLM()
     assert run() == cli.EXIT_OK
     assert client.shutdowns == 1 and client.roots[0].ended == 1
     assert client.propagated[0]["tags"] == ["ai-brief", "aws"]
@@ -493,7 +482,7 @@ def test_cli_flushes_on_api_failure_exit_11(traced):
 
     class ApiDown(ScriptedLLM):
         def complete_json(self, req):
-            raise LLMOutputInvalid("triage: every Gemini model failed")
+            raise LLMOutputInvalid("triage: every Claude model failed")
 
     state["llm"] = ApiDown()
     assert run() == cli.EXIT_API_FAILED
@@ -502,7 +491,7 @@ def test_cli_flushes_on_api_failure_exit_11(traced):
     assert root.ended == 1 and root.state["level"] == "ERROR" and root.state["metadata"] == {"failed_stage": "triage"}
     failed = root.child("triage")
     assert failed.kwargs["as_type"] == "generation" and failed.state["level"] == "ERROR" and failed.ended == 1
-    assert "every Gemini model failed" in failed.state["status_message"]
+    assert "every Claude model failed" in failed.state["status_message"]
     assert f"<{TRACE_URL}|Langfuse trace>" in body(notifier.sent[0])
 
 
@@ -608,7 +597,7 @@ def test_real_sdk_exports_the_expected_trace_without_a_network(tmp_path, now, ca
     client = Langfuse(public_key="pk-lf-in-memory", secret_key="sk-lf-test", base_url="https://cloud.langfuse.com",
                       tracer_provider=TracerProvider(), span_exporter=exporter,
                       httpx_client=httpx.Client(transport=httpx.MockTransport(handler)))
-    cfg = make_cfg(tmp_path, now, GeminiLikeLLM())
+    cfg = make_cfg(tmp_path, now, ClaudeLikeLLM())
     cfg.observer = observe.Observer(client)
     report = pipeline.run(cfg)
     cfg.observer.shutdown()
@@ -625,9 +614,9 @@ def test_real_sdk_exports_the_expected_trace_without_a_network(tmp_path, now, ca
     assert root.attributes["session.id"] == f"ai-brief-{DAY}"
     triage = spans["triage"].attributes
     assert triage["langfuse.observation.type"] == "generation"
-    assert triage["langfuse.observation.model.name"] == "gemini-test"
+    assert triage["langfuse.observation.model.name"] == "claude-test"
     assert json.loads(triage["langfuse.observation.usage_details"]) == {
-        "input": 800, "input_cached_tokens": 100, "output": 200, "output_reasoning_tokens": 50}
+        "input": 800, "output": 250, "cache_read_input_tokens": 100}
     assert "story_candidates" in triage["langfuse.observation.input"]
     assert report["trace"]["id"] == trace_id
     assert report["trace"].get("url", "").endswith(f"/project/p1/traces/{trace_id}")

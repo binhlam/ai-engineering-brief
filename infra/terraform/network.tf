@@ -46,7 +46,7 @@ resource "aws_security_group" "task" {
 # No ingress rule on purpose: nothing may connect to the task.
 resource "aws_vpc_security_group_egress_rule" "all_ipv4" {
   security_group_id = aws_security_group.task.id
-  description       = "All outbound (feeds, Gemini API, Slack, AWS APIs)"
+  description       = "All outbound (feeds, Claude API, Slack, AWS APIs)"
   ip_protocol       = "-1"
   cidr_ipv4         = "0.0.0.0/0"
 }

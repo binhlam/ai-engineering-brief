@@ -1,12 +1,11 @@
 """The model port. The pipeline only calls `LLM.complete_json`; which model runs it and how is
 the adapter's business:
 
-- GeminiLLM: calls the Gemini API (needs GEMINI_API_KEY).
-- AnthropicLLM: calls the Claude API (needs ANTHROPIC_API_KEY).
-- FallbackLLM: tries the configured providers in order.
+- AnthropicLLM: calls the Claude API (needs ANTHROPIC_API_KEY) and tries its models in order.
 
-All receive the same system prompt, user content and JSON schema, and all validate the
-answer against the schema, so switching providers changes nothing else in the pipeline."""
+An adapter receives the system prompt, user content and JSON schema and validates the answer
+against the schema, so another provider is another adapter and changes nothing else in the
+pipeline."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

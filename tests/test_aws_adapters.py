@@ -134,8 +134,8 @@ def test_store_uploads_every_file_and_reports_errors(tmp_path):
 # ---------------- Slack ----------------
 
 REPORT = {"date": "2026-11-27", "accepted": 11,
-          "llm_usage": {"triage": {"model": "gemini-4-argon", "input_tokens": 1000, "output_tokens": 200},
-                        "compose": {"model": "gemini-4-argon", "input_tokens": 30000, "output_tokens": 4000}},
+          "llm_usage": {"triage": {"model": "claude-opus-5-5", "input_tokens": 1000, "output_tokens": 200},
+                        "compose": {"model": "claude-opus-5-5", "input_tokens": 30000, "output_tokens": 4000}},
           "validation": {"stats": {"tiers": {"Official": 9, "Community": 2, "Press": 0}}},
           "delivery": {"transport": "ses", "status": "sent", "message_id": "m"}}
 
@@ -150,7 +150,7 @@ def test_slack_run_message_names_what_happened():
     assert p["blocks"][1]["text"]["text"].startswith(":deploy-live:")
     assert p["attachments"][0]["color"] == notify.GREEN
     body = text_of(p)
-    for part in ("sent via ses", "11 accepted (Community 2, Official 9)", "gemini-4-argon",
+    for part in ("sent via ses", "11 accepted (Community 2, Official 9)", "claude-opus-5-5",
                  "31,000 in / 4,200 out", "5 min 12 s", "`s3://b/runs/2026-11-27/x/`"):
         assert part in body, part
 
