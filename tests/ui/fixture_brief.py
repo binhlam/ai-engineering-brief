@@ -1,4 +1,5 @@
-"""A full sample brief for layout tests: 12 stories, long titles, images and fallback tiles."""
+"""A sample brief for layout tests: 12 stories by default (fewer for a quiet day), long titles,
+images and fallback tiles."""
 import os
 
 from PIL import Image
@@ -6,9 +7,9 @@ from PIL import Image
 LONG = "Iceberg REST catalog labels let agents read table and column context across platforms and engines"
 
 
-def make_brief(tmp):
+def make_brief(tmp, count=12):
     stories = []
-    for i in range(12):
+    for i in range(count):
         img = None
         if i % 3 != 2:  # every third story uses the fallback tile
             img = os.path.join(tmp, f"t{i}.jpg")

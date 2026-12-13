@@ -60,6 +60,10 @@ class DeliveryBlocked(Exception):
     pass
 
 
+class NoInput(Exception):
+    """Nothing was collected, or no page could be read: an outage, not a quiet day."""
+
+
 @dataclass
 class Config:
     run_dir: str
@@ -434,6 +438,29 @@ def run(cfg: Config) -> dict:
                 "stories_accepted": len(vlog["accepted"]), "dropped_by_code": len(vlog["dropped_by_code"]),
                 "dropped_reasons": _reasons(vlog["dropped_by_code"]), "rejected_by_model": len(vlog["rejected_by_model"]),
                 "thumbnails": sum(1 for x in vlog["thumbnails"] if x["status"] == "image")})
+        if not brief["stories"]:
+            pages_ok = sum(1 for i in deep["items"].values() if i["checks"]["page_ok"])
+            if not cands["collected"] or not pages_ok:
+                # Without input the run cannot say that the day was quiet: the sources or the
+                # network failed. That stays a failed run (exit code 1 and a failure notice).
+                raise NoInput(f"no input to judge: {cands['collected']} items collected, "
+                              f"{pages_ok} pages read, {sum(1 for s in cands['sources'] if s['error'])} "
+                              f"of {len(cands['sources'])} sources failed")
+            # A day on which input arrived and no story passed the checks is a normal result, not a
+            # failure: nothing is rendered or sent, and the Slack notice says there is no brief today.
+            report.update({
+                "collected": cands["collected"], "shortlisted": len(cands["stories"]),
+                "hiring_candidates": len(cands["hiring"]),
+                "sources_failed": [s for s in cands["sources"] if s["error"]],
+                "read_in_full": len(deep["items"]) + len(deep["hiring"]),
+                "accepted": 0, "dropped_by_code": vlog["dropped_by_code"],
+                "rejected_by_model": len(vlog["rejected_by_model"]), "thumbnails": 0,
+                "delivery": {"status": "no-stories", "reason": "no story passed the checks"},
+            })
+            # A resumed run folder may hold the result of an earlier attempt of the day.
+            report.pop("validation", None)
+            report.pop("preview", None)
+            return report
         with trace.span("render-validate") as sp:
             render(cfg, brief)
             errors, warnings, stats = validate_email.main(cfg.path("brief.json"), cfg.path("out"))

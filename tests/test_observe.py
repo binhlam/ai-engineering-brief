@@ -16,7 +16,7 @@ from brief.prompts import schemas
 
 from .test_cloud_run import DAY, body, wired  # noqa: F401 - `wired` is a fixture
 from .test_llm import GOOD, ApiError, FakeClient
-from .test_pipeline import N, ScriptedLLM, make_cfg
+from .test_pipeline import N, Keeps, ScriptedLLM, invalid_email, make_cfg
 
 TRACE_ID = "0af7651916cd43dd8448eb211c80319c"
 TRACE_URL = f"https://cloud.langfuse.com/project/p1/traces/{TRACE_ID}"
@@ -440,15 +440,9 @@ def test_trace_without_an_id_or_a_url(tmp_path, now):
     assert trace.finish({}) == {"id": TRACE_ID} and trace.finish({}) is None      # closed once
 
 
-def test_validation_failure_is_a_warning_with_a_zero_score(tmp_path, now):
-    class TooFew(ClaudeLikeLLM):
-        def complete_json(self, req):
-            res = super().complete_json(req)
-            if req.task == "compose":
-                res.data["stories"] = res.data["stories"][:3]
-            return res
-
-    cfg, client = traced_cfg(tmp_path, now, llm=TooFew())
+def test_validation_failure_is_a_warning_with_a_zero_score(tmp_path, now, monkeypatch):
+    invalid_email(monkeypatch)
+    cfg, client = traced_cfg(tmp_path, now, llm=ClaudeLikeLLM())
     assert pipeline.run(cfg)["delivery"]["status"] == "blocked"
     root = client.roots[0]
     assert {s["name"]: s["value"] for s in root.scores}["validation_ok"] == 0.0
@@ -458,6 +452,15 @@ def test_validation_failure_is_a_warning_with_a_zero_score(tmp_path, now):
 
 
 # ---------------- CLI: flush on every exit path, link in report and Slack ----------------
+
+def test_a_day_without_stories_is_a_normal_trace(tmp_path, now):
+    cfg, client = traced_cfg(tmp_path, now, llm=Keeps(0))
+    assert pipeline.run(cfg)["delivery"]["status"] == "no-stories"
+    root = client.roots[0]
+    assert root.state["output"]["status"] == "no-stories" and root.state["output"]["accepted"] == 0
+    assert root.state.get("level") != "WARNING"
+    assert "render-validate" not in [c.kwargs["name"] for c in root.children]
+
 
 @pytest.fixture
 def traced(wired, monkeypatch):  # noqa: F811

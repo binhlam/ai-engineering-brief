@@ -161,6 +161,13 @@ def test_slack_run_message_variants():
     assert "already sent" in p["text"] and p["attachments"][0]["color"] == notify.GREY
     assert "TEST RUN [AWS TEST]" in p["blocks"][0]["elements"][0]["text"]
     assert "not uploaded" in text_of(p) and "4 s" in text_of(p)
+    empty = {"date": "2026-11-27", "accepted": 0, "collected": 40, "read_in_full": 7, "rejected_by_model": 6,
+             "dropped_by_code": [{"id": "a"}], "sources_failed": [],
+             "delivery": {"status": "no-stories", "reason": "no story passed the checks"}}
+    p = notify.run_message("c", empty, duration_s=41, s3_uri=None)
+    assert p["text"] == "AI brief 2026-11-27: no stories today, no email sent" and p["attachments"][0]["color"] == notify.GREY
+    assert "no story passed the checks" in text_of(p)
+    assert "0 accepted of 40 collected: 7 read in full, 6 rejected by the model, 1 dropped by code, 0 sources failed" in text_of(p)
     dry = {"date": "2026-11-27", "delivery": {"status": "dry-run", "marker_error": "OSError: x"},
            "llm_usage": {"triage": {"adapter": "fake"}}, "run_store": {"errors": [{"key": "k"}]}}
     body = text_of(notify.run_message("c", dry, duration_s=None, s3_uri=None))

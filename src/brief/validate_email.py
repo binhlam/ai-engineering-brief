@@ -67,8 +67,12 @@ def main(brief_path, out_dir):
             errors.append(f"brief.json: '{k}' is empty")
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(data.get("date", ""))):
         errors.append("brief.json: 'date' must be YYYY-MM-DD")
-    if not 9 <= len(stories) <= 12:
-        (errors if len(stories) < 6 else warnings).append(f"{len(stories)} stories (target 9-12)")
+    # The count never blocks a brief: a quiet day is sent with the stories it has. A run with no
+    # story at all does not reach this gate (pipeline.run ends it with the status "no-stories").
+    if not stories:
+        errors.append("no stories: nothing to send")
+    elif not 9 <= len(stories) <= 12:
+        warnings.append(f"{len(stories)} stories (target 9-12)")
     seen = set()
     for i, s in enumerate(stories):
         name = f"story {i + 1} ({(s.get('title') or '?')[:40]})"
@@ -116,7 +120,8 @@ def main(brief_path, out_dir):
         "dark header": 'bgcolor="#0b3b38"' in html,
         "top story (image left / text right, wrapping)": 'class="hero-img"' in html and 'class="hero-txt"' in html,
         "wrapping card grid": 'class="grid"' in html,
-        "inline-block columns with max-width": re.search(r'class="col card" style="display:inline-block;[^"]*max-width:\d+px', html) is not None,
+        # A brief with one story has only the top story, so there is no card to check.
+        "inline-block columns with max-width": len(stories) < 2 or re.search(r'class="col card" style="display:inline-block;[^"]*max-width:\d+px', html) is not None,
         "1000px sheet": "max-width:1000px" in html,
     }
     for label, ok in checks.items():

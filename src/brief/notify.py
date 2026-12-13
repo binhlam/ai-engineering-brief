@@ -63,7 +63,7 @@ def message(channel: str, kicker: str, icon: str, headline: str, color: str, lin
 
 def run_message(channel: str, report: dict, *, duration_s: float | None, s3_uri: str | None,
                 subject_prefix: str = "") -> dict:
-    """The notice of a run that reached delivery (sent, ready, dry-run or skipped)."""
+    """The notice of a run that ended without an error (sent, ready, dry-run, skipped or no-stories)."""
     day = report.get("date", "?")
     delivery = report.get("delivery") or {}
     status = delivery.get("status", "unknown")
@@ -72,6 +72,8 @@ def run_message(channel: str, report: dict, *, duration_s: float | None, s3_uri:
     tier_text = ", ".join(f"{k} {v}" for k, v in sorted(tiers.items()) if v) or "no tier data"
     if status == "skipped":
         icon, color, headline = ":ci-skipped:", GREY, f"AI brief {day}: already sent, nothing delivered"
+    elif status == "no-stories":
+        icon, color, headline = ":ci-skipped:", GREY, f"AI brief {day}: no stories today, no email sent"
     elif status == "sent":
         icon, color, headline = ":deploy-live:", GREEN, f"AI brief {day} sent"
     else:
@@ -79,7 +81,11 @@ def run_message(channel: str, report: dict, *, duration_s: float | None, s3_uri:
     lines = [
         f"*Delivery*  {escape(status)}" + (f" via {escape(delivery['transport'])}" if delivery.get("transport") else "")
         + (f" ({escape(delivery['reason'])})" if delivery.get("reason") else ""),
-        f"*Stories*  {report.get('accepted', '?')} accepted ({escape(tier_text)})",
+        (f"*Stories*  0 accepted of {report.get('collected', '?')} collected: {report.get('read_in_full', '?')} read in full, "
+         f"{report.get('rejected_by_model', '?')} rejected by the model, {len(report.get('dropped_by_code') or [])} dropped by code, "
+         f"{len(report.get('sources_failed') or [])} sources failed"
+         if status == "no-stories" else
+         f"*Stories*  {report.get('accepted', '?')} accepted ({escape(tier_text)})"),
         f"*Model*  {escape(', '.join(totals['models']) or 'none (cached)')}",
         f"*Tokens*  {totals['input_tokens']:,} in / {totals['output_tokens']:,} out",
         f"*Duration*  {seconds(duration_s)}",

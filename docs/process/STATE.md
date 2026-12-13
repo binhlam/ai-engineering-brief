@@ -2,7 +2,7 @@
 
 Rewritten at the close of every working session. It says what is true now; history is in Git and in the pull requests. Every claim names how it was verified: fixtures, live service, merged, or production. This repository is public, so nothing private is written here.
 
-## Last session: 2026-12-03
+## Last session: 2026-12-13
 
 ### Released
 
@@ -24,7 +24,11 @@ A test run is not the scheduled run: it is started by hand, its mail is marked `
 
 | Pull request | Branch | What it does | Verified | Waits for |
 | --- | --- | --- | --- | --- |
-| #21 | `docs/run-figures-first-claude-run` | Issue #20: the README states run time and cost from the test run on the Claude API; `infra/README.md` describes the secrets after the apply; `BLOCKED.md` drops the two steps the author has done; this page records the release of #19 and the test run | Documentation only, no code or test changed. `scripts/check.sh` passed locally (fixtures; no model call, nothing on AWS). Reviewer: `ok`, two questions and one minor finding, all three answered in the branch. The figures are those of issue #20; no run was started to obtain others | Author: review and merge |
+| (this change) | `fix/send-brief-with-any-story-count` | The number of stories no longer blocks a brief (a count outside 9 to 12 is a warning); a run without an accepted story sends nothing, ends with the status `no-stories` and exit code 0, and says so on Slack. A run without input (nothing collected or no page read) still fails (`NoInput`, exit code 1). Decision of 2026-12-13 in `docs/decisions.md` | Fixtures only: unit tests with 0, 1, 2, 3 and 5 stories, layout tests in Chromium with 1, 2 and 5 stories. No model call, nothing on AWS. The full `scripts/check.sh` could not rebuild its images on the day (the registry of the base image did not answer); the tests ran in the images built on 2026-12-04 with the source of this branch mounted. CI builds fresh images | Author: review and merge |
+
+Pull request #21 (documentation for issue #20) was merged on 2026-12-03.
+
+**Scheduled run of 2026-12-13.** The run finished all stages, accepted 5 stories and was refused by the validator (`5 stories (target 9-12)`), so no brief was sent and the task ended with exit code 1 (read from the notice of the run; not read from AWS by the agent). This is the reason for the change above.
 
 ### Next steps for the agent
 

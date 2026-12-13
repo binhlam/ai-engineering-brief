@@ -6,11 +6,11 @@ import time
 
 import pytest
 
-from brief import cli, pipeline, store
+from brief import cli, notify, pipeline, store
 from brief.llm import LLMOutputInvalid
 
 from .test_aws_adapters import FakeS3, S3Error
-from .test_pipeline import ScriptedLLM, make_cfg
+from .test_pipeline import Keeps, ScriptedLLM, invalid_email, make_cfg
 
 DAY = "2026-11-27"
 
@@ -191,19 +191,30 @@ def test_cli_api_failure_still_exits_11_uploads_and_notifies(wired, capsys):
     assert "TimeoutError: read timed out" in body(notifier.sent[1])
 
 
-def test_cli_validation_failure_notifies_as_failed(wired):
-    run, _, notifier, state = wired
-
-    class TooFew(ScriptedLLM):
-        def complete_json(self, req):
-            res = super().complete_json(req)
-            if req.task == "compose":
-                res.data["stories"] = res.data["stories"][:3]
-            return res
-
-    state["llm"] = TooFew()
+def test_cli_validation_failure_notifies_as_failed(wired, monkeypatch):
+    run, _, notifier, _ = wired
+    invalid_email(monkeypatch)
     assert run() == cli.EXIT_FAILED
     assert notifier.sent[0]["text"] == f"AI brief {DAY} failed at validate" and "validation failed" in body(notifier.sent[0])
+
+
+def test_cli_quiet_day_is_sent_and_reported_as_sent(wired):
+    run, _, notifier, state = wired
+    state["llm"] = Keeps(3)
+    assert run() == cli.EXIT_OK
+    assert notifier.sent[0]["text"] == f"AI brief {DAY} sent" and "3 accepted" in body(notifier.sent[0])
+
+
+def test_cli_day_without_stories_exits_0_and_says_so_on_slack(wired):
+    run, s3, notifier, state = wired
+    state["llm"] = Keeps(0)
+    assert run() == cli.EXIT_OK
+    assert len(notifier.sent) == 1
+    assert notifier.sent[0]["text"] == f"AI brief {DAY}: no stories today, no email sent"
+    assert notifier.sent[0]["attachments"][0]["color"] == notify.GREY
+    assert "0 accepted of" in body(notifier.sent[0])
+    assert any(k.endswith("/report.json") for (_, k) in s3.objects)
+    assert not any(k.startswith("sent/") for (_, k) in s3.objects)      # the day is not marked as sent
 
 
 def test_cli_code_bug_is_raised_after_upload_and_notice(wired):
