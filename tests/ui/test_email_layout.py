@@ -101,3 +101,25 @@ def test_layout(browser, pages_html, variant, name, width, height, per_row, side
         assert m["heroSideBySide"], m
     else:
         assert m["heroStacked"], m
+
+
+@pytest.mark.parametrize("count", [1, 2, 5])
+@pytest.mark.parametrize("name,width,height", [("phone-375", 375, 812), ("desktop-1440", 1440, 1000)])
+def test_quiet_day_layout(browser, count, name, width, height):
+    """A brief with few stories (down to the top story alone) keeps the layout: no sideways
+    scroll, one card per story after the first, nothing cut."""
+    with tempfile.TemporaryDirectory() as tmp:
+        html, _ = render_email.render(make_brief(tmp, count), preview=True)
+    page = browser.new_page(viewport={"width": width, "height": height})
+    page.set_content(html, wait_until="load")
+    out = os.environ.get("UI_ARTIFACTS") or tempfile.gettempdir()
+    os.makedirs(out, exist_ok=True)
+    page.screenshot(path=os.path.join(out, f"quiet-{count}-{name}.png"), full_page=True)
+    m = page.evaluate(MEASURE)
+    page.close()
+
+    assert m["scrollWidth"] <= m["innerWidth"], f"horizontal scroll: {m}"
+    assert m["cardCount"] == count - 1
+    assert m["cardsOutside"] == 0 and m["overflowing"] == 0, m
+    assert m["minFont"] >= 11, m
+    assert m["heroSideBySide"] if width >= 1024 else m["heroStacked"], m

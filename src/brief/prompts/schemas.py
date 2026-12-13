@@ -1,6 +1,6 @@
 """JSON schemas of the two model answers. Kept to the subset that both the API's structured
 outputs and the `jsonschema` validator handle: types, required, enum,
-additionalProperties=false. Counts (9-12 stories, ...) are enforced in code (assemble.py)."""
+additionalProperties=false. The upper count (12 stories, ...) is enforced in code (assemble.py); a low count never blocks a brief."""
 
 TAGS = ["CLAUDE", "OPENAI", "GOOGLE", "META", "XAI", "AI CODING", "AI AGENTS", "DATA ENGINEERING",
         "TEXT-TO-SQL", "TIPS & BEST PRACTICES", "NEW MODEL", "BENCHMARKS", "BIG TECH AI",

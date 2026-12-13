@@ -4,8 +4,9 @@
   brief status
   brief reset --from collect|triage|deep|compose|assemble   (redo a stage and everything after it)
 
-Exit codes of `run`: 0 finished (see report), 11 the model API failed,
-1 failed (validation, error or the run time limit BRIEF_MAX_SECONDS), 3 already sent today.
+Exit codes of `run`: 0 finished (see report; also a day without stories, when no email is sent),
+11 the model API failed, 1 failed (validation, error or the run time limit BRIEF_MAX_SECONDS),
+3 already sent today.
 
 After every `run`, when the environment asks for it: the run folder is copied to S3
 (BRIEF_S3_BUCKET) and one notice is posted to Slack (SLACK_BOT_TOKEN + BRIEF_SLACK_CHANNEL).

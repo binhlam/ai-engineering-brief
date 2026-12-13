@@ -35,7 +35,7 @@ gh run view <id> --json jobs --jq '.jobs[] | {name, conclusion}'
 
 The job `deploy / deploy` has to be `success`. When the repository variable `AWS_DEPLOY_ROLE_ARN` is not set, the job `not-configured` runs instead and nothing is deployed.
 
-A release is verified in production by the next scheduled run: the Slack notice of the run, the email in the inbox, and exit code 0 of the task. To verify without waiting, the author starts the `deploy` workflow by hand with `run_test`; it runs the task once and sends a mail marked `[AWS TEST]`.
+A release is verified in production by the next scheduled run: the Slack notice of the run, the email in the inbox, and exit code 0 of the task. To verify without waiting, the author starts the `deploy` workflow by hand with `run_test`; it runs the task once and sends a mail marked `[AWS TEST]`. A run that ends with the notice "no stories today" also has exit code 0, but it rendered and sent nothing, so it does not verify a release; wait for a run that sends.
 
 ## Roll back
 
@@ -61,7 +61,9 @@ No build and no deployment is needed; the next run uses the new key. No script t
 | No email in the morning, Slack reports a failed run | Named in the Slack notice and in the task log | `aws logs tail /ai-brief --region eu-central-1 --since 2h`; fix the cause. The next scheduled run sends the brief |
 | Run stops with "needs ANTHROPIC_API_KEY" or "not set" | The parameter holds its placeholder or `UNSET` | Author runs `put_secret ANTHROPIC_API_KEY` |
 | Run report lists `failed_models` | A model was rate-limited, overloaded or unavailable and the next one answered | Nothing, unless it repeats daily; then check the model ids in `BRIEF_MODELS` |
-| Email refused by the validator | A layout or content rule failed | Read the validator's message in the log; fix the renderer or the data, not the rule |
+| Email refused by the validator | A layout or content rule failed | Read the validator's message in the log; fix the renderer or the data, not the rule. The number of stories is not such a rule: a brief with fewer than 9 is sent with a warning. The other rules still apply to a short brief, for example a brief without a usable tip is refused |
+| Run fails with `NoInput: no input to judge` | Nothing was collected or no page could be read: the sources or the network of the task failed | Read the counts in the message and `sources_failed` in the log; the next scheduled run sends the brief when the sources answer again |
+| Slack says "no stories today, no email sent" | Input arrived, and no story passed the checks that day | Nothing to fix: the run ended with exit code 0 and wrote no marker. Read the counts (collected, shortlisted, rejected by the model, dropped by code) in `report.json` of the run folder on S3 only if this repeats on working days |
 | `deploy` skipped | `AWS_DEPLOY_ROLE_ARN` is not set | See `infra/README.md` |
 | Task never starts (`TaskFailedToStart`) | Image, network or a missing parameter | `aws ecs describe-tasks`, as shown in `infra/README.md`, section 5 |
 | Coverage below 90 % in CI | New code without tests | Add the tests |

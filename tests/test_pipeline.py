@@ -95,16 +95,69 @@ def test_dry_run_does_not_deliver(tmp_path, now):
     assert cfg.mailer.emails == []
 
 
-def test_validation_failure_blocks_delivery(tmp_path, now):
-    class TooFew(ScriptedLLM):
-        def complete_json(self, req):
-            res = super().complete_json(req)
-            if req.task == "compose":
-                res.data["stories"] = res.data["stories"][:3]
-            return res
+class Keeps(ScriptedLLM):
+    """Writes only the first `count` stories, as on a day with little news."""
 
-    report = pipeline.run(make_cfg(tmp_path, now, TooFew()))
+    def __init__(self, count):
+        super().__init__()
+        self.count = count
+
+    def complete_json(self, req):
+        res = super().complete_json(req)
+        if req.task == "compose":
+            res.data["stories"] = res.data["stories"][:self.count]
+        return res
+
+
+def invalid_email(monkeypatch):
+    monkeypatch.setattr(pipeline.validate_email, "main", lambda brief, out: (["design: broken"], [], {}))
+
+
+def test_validation_failure_blocks_delivery(tmp_path, now, monkeypatch):
+    invalid_email(monkeypatch)
+    cfg = make_cfg(tmp_path, now, ScriptedLLM())
+    report = pipeline.run(cfg)
     assert not report["validation"]["ok"] and report["delivery"]["status"] == "blocked"
+    assert cfg.mailer.emails == []
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 5])
+def test_a_quiet_day_is_sent_with_the_stories_it_has(tmp_path, now, count):
+    cfg = make_cfg(tmp_path, now, Keeps(count))
+    report = pipeline.run(cfg)
+    assert report["validation"]["ok"], report["validation"]
+    assert f"{count} stories (target 9-12)" in report["validation"]["warnings"]
+    assert report["accepted"] == count and report["delivery"]["status"] == "ready"
+    assert len(cfg.mailer.emails) == 1
+
+
+def test_a_day_without_stories_sends_nothing_and_is_not_a_failure(tmp_path, now):
+    cfg = make_cfg(tmp_path, now, Keeps(0))
+    report = pipeline.run(cfg)
+    assert report["delivery"] == {"status": "no-stories", "reason": "no story passed the checks"}
+    assert report["accepted"] == 0 and "validation" not in report and "failed" not in report
+    assert cfg.mailer.emails == [] and not os.path.exists(cfg.path("out", "brief.html"))
+    assert pipeline.load_json(cfg.path("report.json"))["delivery"]["status"] == "no-stories"
+
+
+def test_a_run_without_input_is_a_failure_not_a_quiet_day(tmp_path, now):
+    """All sources fail (no network): the run must not report 'no stories today'."""
+    class Silent:
+        def complete_json(self, req):
+            if req.task == "triage":
+                return LLMResult({"selected": [], "hiring": []}, {"adapter": "fake"})
+            return LLMResult({"headline": "H", "subtitle": "S", "stories": [], "rejected": [], "top_ranking": [],
+                              "hiring": {"items": [], "takeaway": ""}, "charts": [],
+                              "tip": {"text": "", "id": ""}, "rumours": ""}, {"adapter": "fake"})
+    cfg = make_cfg(tmp_path, now, Silent())
+
+    def offline(url, **kw):
+        raise OSError("network unreachable")
+    cfg.fetch = offline
+    with pytest.raises(pipeline.NoInput, match="0 items collected"):
+        pipeline.run(cfg)
+    failed = pipeline.load_json(cfg.path("report.json"))["failed"]
+    assert failed["error"].startswith("NoInput: no input to judge") and cfg.mailer.emails == []
 
 
 def test_a_failed_run_continues_from_the_finished_stages(tmp_path, now):
@@ -243,3 +296,24 @@ def test_cli_api_failure_exits_11(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(pipeline, "run", bug)
     with pytest.raises(KeyError):  # code bugs are not hidden behind the fallback
         cli.main(["--home", home, "run", "--dry-run", "--llm", "api"])
+
+
+def test_validator_refuses_an_email_without_stories(tmp_path, now):
+    """The pipeline never renders an empty brief; the validator still refuses one."""
+    cfg = make_cfg(tmp_path, now, Keeps(1))
+    pipeline.run(cfg)
+    brief = json.load(open(cfg.path("brief.json")))
+    brief["stories"] = []
+    json.dump(brief, open(cfg.path("brief.json"), "w"))
+    errors, _, _ = pipeline.validate_email.main(cfg.path("brief.json"), cfg.path("out"))
+    assert "no stories: nothing to send" in errors
+
+
+def test_a_day_without_stories_drops_the_result_of_an_earlier_attempt(tmp_path, now):
+    cfg = make_cfg(tmp_path, now, Keeps(0))
+    earlier = pipeline.run(cfg)
+    earlier.update({"validation": {"ok": False}, "preview": "old"})
+    json.dump(earlier, open(cfg.path("report.json"), "w"))
+    report = pipeline.run(cfg)
+    assert report["delivery"]["status"] == "no-stories"
+    assert "validation" not in report and "preview" not in report
